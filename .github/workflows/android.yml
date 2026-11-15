@@ -197,3 +197,21 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+    - name: Publish dock test APK as a direct download
+      if: github.ref == 'refs/heads/feature/dock-like-developer'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: dock-like-developer-test
+        target_commitish: ${{ github.sha }}
+        name: تجربة شريط مشاهد الليل مثل المطور
+        body: |
+          نسخة تجربة: أيقونات شريط مشاهد الليل مثل نسخة المطور v2.1.5 (زوايا 13، بدون حد أبيض، تعبئة 5%).
+          موقعة بالمفتاح الرسمي ونفس الرقم 1.0.224، تثبت فوق النسخة الحالية.
+        prerelease: true
+        make_latest: false
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+        fail_on_unmatched_files: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
