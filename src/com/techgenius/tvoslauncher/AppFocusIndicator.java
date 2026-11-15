@@ -48,6 +48,7 @@ final class AppFocusIndicator extends View {
     private boolean allowed(){
         return host.resumed&&hasWindowFocus()&&!host.idle&&!host.ambientShowcase
                 &&host.pickerLayer==null&&host.menuLayer==null&&host.launchOverlay==null
+                &&!RecentAppsOverlay.isShowing()
                 &&(!Scenes.isScenesLook(host)||host.sceneHome==null||!host.sceneHome.isSheetOpen());
     }
     private boolean isApp(View view){

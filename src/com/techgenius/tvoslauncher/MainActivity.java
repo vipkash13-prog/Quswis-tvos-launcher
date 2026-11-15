@@ -2161,7 +2161,8 @@ public class MainActivity extends Activity {
 
     void restoreClassicFocus() {
         if (!resumed || Scenes.isScenesLook(this) || pickerLayer != null || menuLayer != null
-                || launchOverlay != null || ambientShowcase || idle) return;
+                || launchOverlay != null || ambientShowcase || idle
+                || RecentAppsOverlay.isShowing()) return;
         if (clockBox != null) { clockBox.animate().cancel(); clockBox.setAlpha(1f); clockBox.setVisibility(View.VISIBLE); }
         View focused = getCurrentFocus();
         boolean known = tiles.contains(focused) || statusFocused() || focused == shelfView
@@ -3384,6 +3385,10 @@ public class MainActivity extends Activity {
             return true;
         }
         resetIdle();
+        // Recent Apps owns the D-pad while open: its cards handle UP (close one) and the
+        // last "Close All" button. Classic home handlers below must not consume these keys.
+        // The overlay root plays its own navigation sound.
+        if (RecentAppsOverlay.isShowing()) return super.dispatchKeyEvent(ev);
         if (!replayingBack) navSound(this, ev);  // a replayed Back already clicked
         if (search != null && pickerLayer == search.layer && menuLayer == null) {
             return search.dispatch(ev) || super.dispatchKeyEvent(ev);
