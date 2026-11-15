@@ -71,18 +71,9 @@ public final class PrayerWindowInstrumentation extends Instrumentation {
             check(screenshot!=null,"No screenshot");
             File file=new File(getTargetContext().getExternalFilesDir(null),"prayer-window-1080.png");
             try(FileOutputStream output=new FileOutputStream(file)){screenshot.compress(Bitmap.CompressFormat.PNG,100,output);} screenshot.recycle();
-            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); waitForIdleSync();
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); SystemClock.sleep(400); waitForIdleSync();
             check(!dialog.isShowing(),"BACK did not close the window");
-            // Window focus can return after the UI queue becomes idle, especially on the 4K emulator.
-            // Observe the same focus requirement without assuming a fixed 400 ms transition.
-            boolean[] restored = {false};
-            long focusDeadline = SystemClock.uptimeMillis() + 5000;
-            do {
-                runOnMainSync(() -> restored[0] = host.getCurrentFocus()==host.prayerCard);
-                if (restored[0]) break;
-                SystemClock.sleep(100); waitForIdleSync();
-            } while (SystemClock.uptimeMillis() < focusDeadline);
-            check(restored[0],"BACK did not restore prayer lens focus within 5 seconds");
+            runOnMainSync(() -> check(host.getCurrentFocus()==host.prayerCard,"BACK did not restore prayer lens focus"));
             result.putString("stream","PRAYER_UI_OK: both DPAD directions, wraparound, Home lens removal and BACK focus passed\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable error){

@@ -65,7 +65,7 @@ jobs:
         export RELEASE_KEYSTORE=/tmp/quswis-release.keystore
         test -s "$RELEASE_KEYSTORE"
         chmod +x build.sh
-        VERSION_NAME="1.0.223" VERSION_CODE="223" ./build.sh
+        VERSION_NAME="1.0.224" VERSION_CODE="224" ./build.sh
         mkdir -p dist
         cp build/tvos-home.apk dist/Quswis-tvOS-Launcher.apk
         ls -lh dist/Quswis-tvOS-Launcher.apk
@@ -73,7 +73,7 @@ jobs:
     - name: Upload APK artifact immediately
       uses: actions/upload-artifact@v4
       with:
-        name: Quswis-tvOS-Launcher-1.0.223
+        name: Quswis-tvOS-Launcher-1.0.224
         path: dist/Quswis-tvOS-Launcher.apk
         if-no-files-found: error
 
@@ -161,13 +161,12 @@ jobs:
       uses: softprops/action-gh-release@v2
       if: success() && github.ref == 'refs/heads/main'
       with:
-        tag_name: v1.0.223
-        name: OUSWIS 1.0.223
+        tag_name: v1.0.224
+        name: OUSWIS 1.0.224
         body: |
-          تحديث جديد لتطبيق Quswis tvOS Launcher من مستودعك:
-          - إضافة Quswis Night 4K إلى المشاهد الليلية.
-          - إضافة Quswis Classic 4K إلى خلفيات كلاسيك.
-          - دعم الاختيار بالريموت والحفظ الدائم مع إبقاء الخلفيات والواجهة الحالية.
+          استعادة كود التطبيق والخلفيات المطابق للإصدار 1.0.222.
+          إزالة خلفيتي Quswis Night وQuswis Classic المضافتين في 1.0.223.
+          رقم 1.0.224 يتيح تثبيت الرجوع كتحديث فوق 1.0.223 دون حذف البيانات.
         prerelease: false
         files: |
           dist/Quswis-tvOS-Launcher.apk

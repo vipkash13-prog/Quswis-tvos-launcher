@@ -18,7 +18,6 @@ final class WallpaperPack {
     };
     static String asset(String id) { return "backgrounds/uhd/" + id + ".webp"; }
     static String title(Context c, String id) {
-        if ("quswis_night".equals(id)) return "ar".equals(I18n.getLang(c)) ? "Quswis — مشهد ليلي 4K" : "Quswis Night — 4K";
         for (String[] item : ITEMS) if (id.equals("uhd_" + item[0])) return "ar".equals(I18n.getLang(c)) ? item[1] : item[2];
         return null;
     }
@@ -26,15 +25,11 @@ final class WallpaperPack {
         List<Scenes.Spec> out = new ArrayList<>(Arrays.asList(old));
         for (String[] item : ITEMS) out.add(new Scenes.Spec("uhd_" + item[0], item[2], item[2],
                 asset(item[0]), asset(item[0]), null, false, false, false, 68f, 190f, 0f, 45f, 0f, false));
-        out.add(new Scenes.Spec("quswis_night", "Quswis Night — 4K", "Quswis Night — 4K",
-                "backgrounds/uhd/Quswis_Night_4K.webp", "backgrounds/uhd/Quswis_Night_4K.webp",
-                null, false, false, false, 68f, 190f, 0f, 45f, 0f, false));
         return out.toArray(new Scenes.Spec[0]);
     }
     static String[][] classics(String[][] old) {
         List<String[]> out = new ArrayList<>(Arrays.asList(old));
         for (String[] item : ITEMS) out.add(new String[]{"uhd/" + item[0] + ".webp", item[1], item[2]});
-        out.add(new String[]{"uhd/Quswis_Classic_4K.webp", "Quswis — كلاسيك 4K", "Quswis Classic — 4K"});
         return out.toArray(new String[0][]);
     }
 }
