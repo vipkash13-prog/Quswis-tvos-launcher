@@ -435,6 +435,15 @@ public final class RecentAppsOverlay {
         root.setClipChildren(false);
         root.setClipToPadding(false);
         root.setOnClickListener(v -> dismiss());
+        // If the layer leaves the screen without dismiss() (activity recreated, overlay window
+        // removed by the system), clear the state so isShowing() does not stay true and keep
+        // Classic home without its keys, focus lens and info shortcuts.
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { }
+            @Override public void onViewDetachedFromWindow(View v) {
+                if (activeRoot == v) dismiss();
+            }
+        });
 
         // 1. Liquid Glass Blurred Backdrop
         final Bitmap glassBmp = getOverlayGlassBitmap(c, screenW, screenH);
