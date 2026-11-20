@@ -11,7 +11,11 @@ USER, PASS = "test", "secret"
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def _log(self):
-        with open(LOG, "a") as f: f.write(self.path.split("password=")[0] + ("password=***" if "password=" in self.path else "") + "\n")
+        url = urlparse(self.path)
+        action = parse_qs(url.query).get("action", [""])[0]
+        path = "/live/[redacted]/" + url.path.rsplit("/", 1)[-1] if url.path.startswith("/live/") else url.path
+        with open(LOG, "a") as f:
+            f.write(path + (" action=" + action if action else "") + "\n")
     def _send(self, code, body, ctype):
         self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):

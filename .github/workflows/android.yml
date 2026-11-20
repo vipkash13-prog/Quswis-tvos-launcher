@@ -31,31 +31,6 @@ jobs:
         yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
         "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
 
-    - name: Prepare original OUSWIS artwork
-      run: |
-        mkdir -p res/drawable
-        curl --fail --location --retry 3 --silent --show-error "https://raw.githubusercontent.com/vipkash13-prog/Quswis-tvos-launcher/fc5e990fb6c9ef48e1513fe31355a102c69029bb/assets/app-logos/ouswis-app-icon.png" -o /tmp/ouswis-original.png
-        python3 -m pip install --quiet Pillow
-        python3 - <<'PY'
-        from PIL import Image
-        im=Image.open('/tmp/ouswis-original.png').convert('RGBA')
-        app=Image.new('RGBA',(1024,1024),(20,23,34,255))
-        app_icon=im.resize((790,790),Image.Resampling.LANCZOS)
-        app.alpha_composite(app_icon,(117,117))
-        app.save('res/drawable/ouswis_app_icon.png')
-        # Android TV uses a landscape banner, not a square phone icon.
-        from PIL import ImageDraw, ImageFont
-        canvas=Image.new('RGBA',(320,180),(15,22,36,255))
-        icon=im.resize((146,146),Image.Resampling.LANCZOS)
-        canvas.alpha_composite(icon,(12,17))
-        draw=ImageDraw.Draw(canvas)
-        font_path='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
-        font=ImageFont.truetype(font_path,31)
-        draw.text((161,65),'OUSWIS',font=font,fill=(255,255,255,255),stroke_width=0)
-        draw.rounded_rectangle((161,107,302,110),radius=1,fill=(226,171,71,255))
-        canvas.convert('RGB').save('res/drawable/ouswis_tv_banner.png')
-        PY
-
     - name: Build APK
       env:
         ANDROID_HOME: ${{ env.ANDROID_HOME }}
@@ -111,6 +86,20 @@ jobs:
         SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
         "$SDK/build-tools/34.0.0/apksigner" verify --verbose dist/Quswis-tvOS-Launcher.apk
 
+    - name: Verify match and channel catalogue regressions
+      run: |
+        mkdir -p /tmp/quswis-feature-tests
+        javac -encoding UTF-8 -cp /tmp/quswis-json.jar:build/classes -d /tmp/quswis-feature-tests tests/FootballDataTest.java tests/MatchCenterDataTest.java tests/LiveTvDataTest.java
+        for test in FootballDataTest MatchCenterDataTest LiveTvDataTest; do
+          java -cp /tmp/quswis-feature-tests:/tmp/quswis-json.jar:build/classes "com.techgenius.tvoslauncher.$test"
+        done
+
+    - name: Download published APK for the in-place installation test
+      if: github.ref_name == 'fix/issue-3-launcher'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release download v1.0.224 --repo "$GITHUB_REPOSITORY" --pattern 'Quswis-tvOS-Launcher.apk' --output /tmp/quswis-published.apk
+
     - name: Build native remote smoke test
       env:
         RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
@@ -137,7 +126,26 @@ jobs:
         (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
         "$BT/zipalign" -f 4 /tmp/quswis-ui/unsigned.apk /tmp/quswis-ui/aligned.apk
         "$BT/apksigner" sign --ks "$RELEASE_KEYSTORE" --ks-pass env:RELEASE_KEYSTORE_PASS --ks-key-alias "${RELEASE_KEY_ALIAS:-tvos-release}" --out /tmp/quswis-ui/test.apk /tmp/quswis-ui/aligned.apk
+        if [ "$GITHUB_REF_NAME" = fix/issue-3-launcher ]; then
+          mkdir -p /tmp/quswis-live/classes /tmp/quswis-live/dex
+          "$BT/aapt2" link -o /tmp/quswis-live/unsigned.apk -I "$JAR" --manifest tests/live-fix-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
+          CP="$JAR:build/classes"
+          for dependency in build/deps/*.jar; do CP="$CP:$dependency"; done
+          javac -encoding UTF-8 --release 11 -cp "$CP" -d /tmp/quswis-live/classes tests/LiveFixInstrumentation.java
+          "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar --output /tmp/quswis-live/dex /tmp/quswis-live/classes/com/techgenius/tvoslauncher/LiveFixInstrumentation.class
+          (cd /tmp/quswis-live/dex && zip -q ../unsigned.apk classes.dex)
+          "$BT/zipalign" -f 4 /tmp/quswis-live/unsigned.apk /tmp/quswis-live/aligned.apk
+          "$BT/apksigner" sign --ks "$RELEASE_KEYSTORE" --ks-pass env:RELEASE_KEYSTORE_PASS --ks-key-alias "${RELEASE_KEY_ALIAS:-tvos-release}" --out /tmp/quswis-live/test.apk /tmp/quswis-live/aligned.apk
+        fi
         sudo chmod 666 /dev/kvm
+
+    - name: Generate HLS and MPEG-TS playback fixtures
+      if: github.ref_name == 'fix/issue-3-launcher'
+      run: |
+        command -v ffmpeg || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+        mkdir -p /tmp/quswis-live/streams/hls
+        ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -f hls -hls_time 2 -hls_list_size 0 /tmp/quswis-live/streams/hls/out.m3u8
+        ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -f mpegts /tmp/quswis-live/streams/test.ts
 
     - name: Test remote navigation on Android 14 and capture window
       timeout-minutes: 14
@@ -151,7 +159,7 @@ jobs:
         emulator-options: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -camera-back none -camera-front none
         script: |
           adb shell wm size 1920x1080
-          adb install -r dist/Quswis-tvOS-Launcher.apk
+          if [ -f /tmp/quswis-published.apk ]; then adb install /tmp/quswis-published.apk && adb install -r dist/Quswis-tvOS-Launcher.apk; else adb install -r dist/Quswis-tvOS-Launcher.apk; fi
           adb install -r /tmp/quswis-ui/test.apk
           timeout 120 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.PrayerWindowInstrumentation | tee /tmp/quswis-ui/result.txt
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/prayer-window-1080.png dist/prayer-window-1080.png
@@ -164,6 +172,19 @@ jobs:
           adb logcat -d -v brief -t 5000 > dist/android14-4k-logcat.txt
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/prayer-window-1080.png dist/prayer-window-4k.png
           grep -q PRAYER_UI_OK /tmp/quswis-ui/result-4k.txt
+          if [ -f /tmp/quswis-live/test.apk ]; then
+            nohup python3 tests/ci-xtream-mock.py /tmp/quswis-live/streams /tmp/quswis-live/requests.log >/tmp/quswis-live/server.log 2>&1 &
+            adb shell wm size 1920x1080
+            adb shell wm density reset
+            adb reverse tcp:8099 tcp:8099
+            adb install -r -t /tmp/quswis-live/test.apk
+            timeout 240 adb shell am instrument -w -r com.techgenius.tvoslauncher.livefixtest/com.techgenius.tvoslauncher.LiveFixInstrumentation | tee /tmp/quswis-live/result.txt
+            grep -q LIVEFIX_PLAYBACK_OK /tmp/quswis-live/result.txt
+            grep -q get_live_categories /tmp/quswis-live/requests.log
+            grep -q get_live_streams /tmp/quswis-live/requests.log
+            ! grep -Eq 'get_vod|get_series' /tmp/quswis-live/requests.log
+          fi
+
 
     - name: Upload native window screenshot
       if: always()

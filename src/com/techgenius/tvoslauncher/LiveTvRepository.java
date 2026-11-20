@@ -35,7 +35,7 @@ final class LiveTvRepository {
     for(String prefix:new String[]{"success_","failure_","arabic_","arabic_at_"}){
      if(!key.startsWith(prefix))continue;
      String url=key.substring(prefix.length());
-     if(urls.contains(url)||url.matches("https?://[^/]+/(?:.*/)?live/[^/]+/[^/]+/[0-9]+[.][a-zA-Z0-9]+"))editor.remove(key);
+     if(urls.contains(url)||url.matches("https?://(?:cli2345[.]live|link4king[.]xyz)(?::[0-9]+)?/(?:.*/)?live/[^/]+/[^/]+/[0-9]+[.][a-zA-Z0-9]+"))editor.remove(key);
     }
    }
    editor.putBoolean("xtream_urls_migrated",true).apply();
