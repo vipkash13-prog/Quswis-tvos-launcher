@@ -64,7 +64,7 @@ final class MatchCenterRepository {
         return COORDINATOR.submit(()->{
             android.net.ConnectivityManager connectivity=(android.net.ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);
             if(connectivity!=null&&connectivity.getActiveNetwork()==null){
-                Snapshot offline=cached(ids,tab);offline.failed=true;offline.stale=true;MAIN.post(()->callback.loaded(offline));return;
+                Snapshot offline=cached(ids,tab);offline.failed=true;offline.stale=true;if(tab==MatchCenterData.LIVE)offline.matches.clear();MAIN.post(()->callback.loaded(offline));return;
             }
             List<Future<?>> jobs=new ArrayList<>();
             try{

@@ -157,7 +157,7 @@ public final class AppUpdater {
 
                 int code = conn.getResponseCode();
                 if (code != 200) {
-                    throw new Exception("HTTP " + code);
+                    throw new Exception(code == 404 ? "إصدار GitHub غير متاح لهذا الجهاز" : "HTTP " + code);
                 }
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader br = new BufferedReader(
@@ -181,7 +181,8 @@ public final class AppUpdater {
                         if (asset == null) continue;
                         String name = asset.optString("name", "").toLowerCase();
                         String dl = asset.optString("browser_download_url", "");
-                        if (name.endsWith(".apk") && !dl.isEmpty()) {
+                        if (name.equals("quswis-tvos-launcher.apk") && dl.startsWith(
+                                "https://github.com/vipkash13-prog/Quswis-tvos-launcher/releases/download/")) {
                             apkUrl = dl;
                             break;
                         }
@@ -195,7 +196,10 @@ public final class AppUpdater {
                         .apply();
                 final String finalVer = cleanTag;
                 final String finalUrl = apkUrl;
-                final boolean newer = isNewerVersion(getCurrentVersion(appCtx), cleanTag);
+                long remoteCode = releaseVersionCode(json.optString("body", ""));
+                PackageInfo installed = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0);
+                final boolean newer = remoteCode > 0 ? remoteCode > versionCode(installed)
+                        : isNewerVersion(getCurrentVersion(appCtx), cleanTag);
                 checking = false;
                 if (cb != null) {
                     MAIN.post(() -> cb.onResult(true, finalVer, finalUrl, newer, null));
@@ -210,6 +214,16 @@ public final class AppUpdater {
                 if (conn != null) conn.disconnect();
             }
         }, "github-update-check").start();
+    }
+
+    private static long releaseVersionCode(String releaseNotes) {
+        java.util.regex.Matcher match = java.util.regex.Pattern
+                .compile("(?m)^Version-Code:[ \t]*([0-9]{1,10})[ \t]*$").matcher(releaseNotes);
+        return match.find() ? Long.parseLong(match.group(1)) : 0;
+    }
+
+    private static long versionCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
     }
 
     /**
@@ -397,8 +411,8 @@ public final class AppUpdater {
             if (fresh == null) return "الملف الذي نُزّل ليس تحديثًا صالحًا.";
             if (!c.getPackageName().equals(fresh.packageName)) return "الملف الذي نُزّل لا يخص هذا التطبيق.";
             PackageInfo cur = pm.getPackageInfo(c.getPackageName(), flags);
-            long newCode = Build.VERSION.SDK_INT >= 28 ? fresh.getLongVersionCode() : fresh.versionCode;
-            long curCode = Build.VERSION.SDK_INT >= 28 ? cur.getLongVersionCode() : cur.versionCode;
+            long newCode = versionCode(fresh);
+            long curCode = versionCode(cur);
             if (newCode <= curCode) return "الإصدار المنشور على GitHub ليس أحدث من المثبّت لديك؛ لم يُثبَّت شيء.";
             android.content.pm.Signature[] a = signers(fresh), b = signers(cur);
             if (a != null && b != null && a.length > 0 && b.length > 0) {

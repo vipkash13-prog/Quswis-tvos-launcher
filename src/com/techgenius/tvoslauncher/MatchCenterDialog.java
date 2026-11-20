@@ -68,7 +68,7 @@ final class MatchCenterDialog extends Dialog {
             focus(choice,()->toggleLeague(index));choices[i]=choice;put(leaguePanel,choice,20,80+i*65,580,62);
         }
         FrameLayout games=new FrameLayout(host);games.setBackground(skin(false,false,18));put(body,games,700,310,1640,690);
-        heading=text("المباريات القادمة • اليوم",14,true);heading.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);put(games,heading,475,4,1135,68);
+        heading=text("المباريات القادمة",14,true);heading.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);put(games,heading,475,4,1135,68);
         pageLabel=text("",7.5f,false);put(games,pageLabel,30,12,430,48);
         for(int i=0;i<5;i++){
             MatchRow row=new MatchRow();rows[i]=row;row.view=new FrameLayout(host);
@@ -122,7 +122,7 @@ final class MatchCenterDialog extends Dialog {
         total=all.size();page=Math.min(page,Math.max(0,(total-1)/5));int from=page*5;
         List<JSONObject> matches=all.subList(from,Math.min(total,from+5));
         pageLabel.setText(total>5?(from+1)+"–"+Math.min(total,from+5)+" / "+total+" • ↑ ↓ للمزيد":"");
-        heading.setText(tab==MatchCenterData.LIVE?"مباشر الآن  🔴":tab==MatchCenterData.RESULTS?"نتائج اليوم":tab==MatchCenterData.LEAGUE_TAB?"مباريات الدوريات المختارة":"المباريات القادمة • اليوم");
+        heading.setText(tab==MatchCenterData.LIVE?"مباشر الآن  🔴":tab==MatchCenterData.RESULTS?"نتائج اليوم":tab==MatchCenterData.LEAGUE_TAB?"مباريات الدوريات المختارة":"المباريات القادمة");
         empty.setVisibility(matches.isEmpty()?View.VISIBLE:View.GONE);
         View previous=getCurrentFocus();boolean lost=false;
         for(int i=0;i<5;i++){
@@ -136,7 +136,7 @@ final class MatchCenterDialog extends Dialog {
             row.date.setText(MatchCenterData.format(at,"d MMM"));
             boolean hasScore=f.optBoolean("hasScore")&&goals!=null&&!goals.isNull("home")&&!goals.isNull("away");
             row.score.setText(hasScore?goals.optString("away")+" - "+goals.optString("home"):f.optBoolean("timeTbd")?"يحدد لاحقًا":f.optBoolean("hasScore")?"—":MatchCenterData.clock(at));
-            boolean stale=f.optBoolean("stale")||snapshot.failed;boolean live="in".equals(f.optString("state"));
+            boolean stale=f.optBoolean("stale")||snapshot.failed;boolean live="in".equals(f.optString("state"))&&!stale;
             row.state.setText((stale?"محفوظ • ":live?"🔴 ":"")+f.optString("status")+(live&&!f.optString("clock").isEmpty()?" "+f.optString("clock"):""));
             row.state.setTextColor(live&&!stale?0xFFFFA8A8:0xFFD2E0EC);
             row.view.setContentDescription(row.home.getText()+"، "+row.away.getText()+"، "+row.score.getText()+"، "+row.league.getText()+"، "+row.state.getText());

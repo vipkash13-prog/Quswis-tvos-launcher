@@ -15,34 +15,70 @@ final class LiveTvRepository {
  private long stateMinute;
  static final class Snapshot {final List<LiveTvData.Channel> channels=new ArrayList<>(),candidates=new ArrayList<>();long updated;boolean cached,failed;String epg="",message="";int section;}
  interface Callback{void loaded(Snapshot result);}
- LiveTvRepository(Context c){app=c.getApplicationContext();directory=new File(app.getFilesDir(),"live-tv-center");prefs=app.getSharedPreferences("live_tv_center",0);if(sharedAudits!=null)audits=sharedAudits;}
+ LiveTvRepository(Context c){app=c.getApplicationContext();directory=new File(app.getFilesDir(),"live-tv-center");prefs=app.getSharedPreferences("live_tv_center",0);if(sharedAudits!=null)audits=sharedAudits;migrateSubscriptionPreferences();}
+ private void migrateSubscriptionPreferences(){
+  synchronized(prefs){
+   if(prefs.getBoolean("xtream_urls_migrated",false))return;
+   SharedPreferences.Editor editor=prefs.edit();
+   Set<String> urls=new HashSet<>();
+   for(String key:prefs.getAll().keySet()){
+    if(!key.equals("last_channel")&&!key.startsWith("favorite_xtream:")&&!key.startsWith("working_xtream:"))continue;
+    try{
+     LiveTvData.Channel channel=LiveTvData.Channel.from(new JSONObject(prefs.getString(key,"{}")));
+     if(!channel.id.startsWith("xtream:"))continue;
+     for(LiveTvData.Endpoint endpoint:channel.streams)urls.add(endpoint.url);
+     XtreamLiveSource.migrateChannel(channel);
+     editor.putString(key,channel.json().toString());
+    }catch(Exception ignored){}
+   }
+   for(String key:prefs.getAll().keySet()){
+    for(String prefix:new String[]{"success_","failure_","arabic_","arabic_at_"}){
+     if(!key.startsWith(prefix))continue;
+     String url=key.substring(prefix.length());
+     if(urls.contains(url)||url.matches("https?://[^/]+/(?:.*/)?live/[^/]+/[^/]+/[0-9]+[.][a-zA-Z0-9]+"))editor.remove(key);
+    }
+   }
+   editor.putBoolean("xtream_urls_migrated",true).apply();
+  }
+ }
  static void prewarm(Context c){if(warmed.compareAndSet(false,true)){Context app=c.getApplicationContext();WORK.execute(()->new LiveTvRepository(app).ensureAudits());}}
  private void ensureAudits(){
   if(sharedAudits==null)synchronized(META_LOCK){if(sharedAudits==null){List<LiveTvDubbed.Audit> loaded=Collections.emptyList();try(InputStream in=app.getAssets().open("live-tv/dubbed-verified.json")){ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] a=new byte[4096];int n;while((n=in.read(a))!=-1){b.write(a,0,n);if(b.size()>128*1024)throw new IOException();}loaded=Collections.unmodifiableList(LiveTvDubbed.parseAudits(b.toString("UTF-8")));}catch(Exception ignored){}sharedAudits=loaded;}}
   audits=sharedAudits;
  }
  Future<?> load(int section,boolean force,Callback callback){return WORK.submit(()->{Snapshot s=read(section,force);MAIN.post(()->callback.loaded(s));});}
- Snapshot read(int section,boolean force){directory.mkdirs();ensureAudits();Snapshot s=new Snapshot();s.section=section;android.net.ConnectivityManager network=(android.net.ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);if(network!=null&&network.getActiveNetwork()==null){s.cached=true;s.failed=true;}try{
-  ensureMetadata(force);int[] sources=section==6?new int[]{5,6,9}:section==7?new int[]{9,1,7,8}:new int[]{section};Map<String,LiveTvData.Channel> unique=new LinkedHashMap<>();
+ Snapshot read(int section,boolean force){if(section==LiveTvData.SUBSCRIPTION)return readSubscription();directory.mkdirs();ensureAudits();Snapshot s=new Snapshot();s.section=section;android.net.ConnectivityManager network=(android.net.ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);if(network!=null&&network.getActiveNetwork()==null){s.cached=true;s.failed=true;}try{
+  ensureMetadata(force);int[] sources=section==6?new int[]{5,6,9}:new int[]{section};Map<String,LiveTvData.Channel> unique=new LinkedHashMap<>();
   for(int source:sources){File f=new File(directory,"list-"+source+".m3u");if(f.exists()&&(System.currentTimeMillis()-f.lastModified()>=(force?60000:LiveTvData.DAY)||prefs.getString("working_"+LiveTvDubbed.SPACETOON_ID,"").isEmpty()))try{for(LiveTvData.Channel old:LiveTvData.enrich(LiveTvData.parse(readText(f,12*1024*1024)).channels,metadata,languages,source==5?5:0))preserve(old,source);}catch(Exception ignored){}boolean fresh=fetch("https://iptv-org.github.io/iptv/"+LiveTvData.LISTS[source]+".m3u",f,12*1024*1024,force);s.failed|=!fresh;s.cached|=!fresh||System.currentTimeMillis()-f.lastModified()>LiveTvData.DAY;if(!f.exists()){for(LiveTvData.Channel kept:preserved(source))unique.put(kept.key(),LiveTvDubbed.merge(kept,unique.get(kept.key())));continue;}
    s.updated=s.updated==0?f.lastModified():Math.min(s.updated,f.lastModified());LiveTvData.Playlist p=LiveTvData.parse(readText(f,12*1024*1024));if(!p.epg.isEmpty())s.epg=p.epg;
    for(LiveTvData.Channel c:LiveTvData.enrich(p.channels,metadata,languages,section))unique.put(c.key(),LiveTvDubbed.merge(unique.get(c.key()),c));
    for(LiveTvData.Channel c:preserved(source))unique.put(c.key(),LiveTvDubbed.merge(c,unique.get(c.key())));
   }
-  for(LiveTvDubbed.Audit a:audits)if(section==6&&a.kind.equals("cartoon")||section==7&&a.kind.equals("asian"))unique.put(a.channel.key(),LiveTvDubbed.merge(a.channel,unique.get(a.channel.key())));
+  for(LiveTvDubbed.Audit a:audits)if(section==6&&a.kind.equals("cartoon"))unique.put(a.channel.key(),LiveTvDubbed.merge(a.channel,unique.get(a.channel.key())));
   if(section==1||section==2||section==5||section==6){LiveTvData.Channel old=unique.get(LiveTvDubbed.SPACETOON_ID);if(old==null)old=LiveTvDubbed.spacetoon();unique.put(old.key(),old);}
   for(LiveTvData.Channel c:unique.values())LiveTvDubbed.localize(c);
   refreshSaved(unique.values());
-  for(LiveTvData.Channel c:unique.values())if(section==6){if(c.arabicDeclared()&&c.animation())s.candidates.add(c);if(c.animation()&&arabicConfirmed(c))s.channels.add(c);}else if(section==7){if(LiveTvDubbed.asian(c)){s.candidates.add(c);if(arabicConfirmed(c))s.channels.add(c);}}else s.channels.add(c);
+  for(LiveTvData.Channel c:unique.values())if(section==6){if(c.arabicDeclared()&&c.animation())s.candidates.add(c);if(c.animation()&&arabicConfirmed(c))s.channels.add(c);}else s.channels.add(c);
   if(metadata.isEmpty()){s.channels.clear();s.failed=true;}
   if(metadata.isEmpty())s.message="تعذّر التحقق من بيانات القنوات العامة؛ ستظل قنوات حساب الاشتراك منفصلة عن هذه البيانات.";
-  // Extend only the Asian-dubbed section with the saved subscription account. This client requests LIVE streams only.
-  if(section==7&&XtreamAccount.has(app)){
-   try{s.channels.addAll(XtreamLiveSource.channels(app));}
-   catch(Exception accountError){s.failed=true;android.util.Log.w("Quswis-Live","Xtream live account",accountError);if(s.channels.isEmpty())s.message="تعذّر الاتصال بحساب البث المباشر. تحقق من السيرفر وبيانات الاشتراك والشبكة.";}
-  }
-  if(s.channels.isEmpty())s.message=section==6?"لا توجد قنوات كرتون عربية مؤكدة قابلة للتشغيل حاليًا. لغة الاسم لا تثبت الصوت. يمكنك فحص القنوات المرشحة من إعدادات المركز.":section==7?"لا توجد قنوات آسيوية مدبلجة مؤكدة من المصادر العامة أو قنوات Live في حساب الاشتراك. أضف بيانات الحساب من إعدادات المركز.":s.failed?"تعذّر تحميل القنوات. تحقق من الاتصال أو حاول التحديث.":"لا توجد قنوات متاحة في هذا القسم حاليًا";
+  if(s.channels.isEmpty())s.message=section==6?"لا توجد قنوات كرتون عربية مؤكدة قابلة للتشغيل حاليًا. لغة الاسم لا تثبت الصوت. يمكنك فحص القنوات المرشحة من إعدادات المركز.":s.failed?"تعذّر تحميل القنوات. تحقق من الاتصال أو حاول التحديث.":"لا توجد قنوات متاحة في هذا القسم حاليًا";
  }catch(Exception e){s.failed=true;s.cached=true;s.message="تعذّر تحديث القنوات. آخر قائمة ناجحة تبقى محفوظة.";android.util.Log.w("Quswis-Live","Catalogue",e);}return s;}
+ private Snapshot readSubscription(){
+  Snapshot result=new Snapshot();
+  result.section=LiveTvData.SUBSCRIPTION;
+  try{
+   XtreamAccount.Credentials account=XtreamAccount.load(app);
+   if(account==null){result.message="أضف اسم المستخدم وكلمة المرور من إعدادات قنوات اشتراكي IPTV.";return result;}
+   result.channels.addAll(XtreamLiveSource.channels(account));
+   result.updated=System.currentTimeMillis();
+   if(result.channels.isEmpty())result.message="لا توجد قنوات مباشرة متاحة لهذا الاشتراك.";
+   refreshSaved(result.channels);
+  }catch(Exception error){
+   result.failed=true;
+   result.message="تعذّر تحميل قنوات الاشتراك. تحقق من السيرفر والاشتراك والاتصال، ثم اختر تحديث القنوات.";
+  }
+  return result;
+ }
  private void ensureMetadata(boolean force)throws Exception{synchronized(META_LOCK){File channels=new File(directory,"channels.json"),feeds=new File(directory,"feeds.json");boolean changed=fetch("https://iptv-org.github.io/api/channels.json",channels,16*1024*1024,force);changed|=fetch("https://iptv-org.github.io/api/feeds.json",feeds,24*1024*1024,force);
    if(metadata!=null&&languages!=null&&(!force||!changed))return;Map<String,LiveTvData.Meta> m=new HashMap<>();Map<String,String> l=new HashMap<>();
    if(channels.exists())try(JsonReader r=new JsonReader(new InputStreamReader(new FileInputStream(channels),"UTF-8"))){r.beginArray();while(r.hasNext()){LiveTvData.Meta c=new LiveTvData.Meta();r.beginObject();while(r.hasNext()){String k=r.nextName();if(r.peek()==android.util.JsonToken.NULL){r.nextNull();continue;}switch(k){case"id":c.id=r.nextString();break;case"name":c.name=r.nextString();break;case"country":c.country=r.nextString();break;case"website":c.website=LiveTvData.web(r.nextString());break;case"network":c.network=r.nextString();break;case"is_nsfw":c.blocked|=r.nextBoolean();break;case"closed":c.blocked=true;r.skipValue();break;case"categories":c.categories=strings(r);break;case"alt_names":String names=strings(r);for(String n:names.split(";"))if(n.matches(".*[\\u0600-\\u06FF].*")){c.arabic=n;break;}break;default:r.skipValue();}}r.endObject();m.put(c.id,c);}r.endArray();}

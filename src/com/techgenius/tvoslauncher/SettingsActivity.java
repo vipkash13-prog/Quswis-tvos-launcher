@@ -1978,8 +1978,6 @@ public class SettingsActivity extends Activity {
         LocalAdb.probePortAsync(this, () -> runOnUiThread(this::refreshAll));
     }
 
-    private boolean checkingLatestRelease = false;
-
     void pageUpdates() {
         section("التحديثات");
         row("التحقق من وجود تحديثات",
@@ -2001,16 +1999,6 @@ public class SettingsActivity extends Activity {
 
         infoNote("يتحقق من إصدارات GitHub لهذا المشروع (vipkash13-prog/Quswis-tvos-launcher). عند وجود إصدار أحدث تظهر نافذة بالرقم الجديد، ولا يبدأ التنزيل أو التثبيت إلا بعد ضغطك «تحديث الآن»، وتبقى إعداداتك وبياناتك.");
 
-        if (!checkingLatestRelease) {
-            checkingLatestRelease = true;
-            refreshAll();
-            AppUpdater.checkForUpdates(this, (success, latestVersion, downloadUrl, updateAvailable, errorMsg) -> {
-                checkingLatestRelease = false;
-                if (!isFinishing()) {
-                    refreshAll();
-                }
-            });
-        }
     }
 
     void pageAbout() {

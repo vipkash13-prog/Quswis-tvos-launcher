@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/issue-3-launcher" ]
   workflow_dispatch:
 
 permissions:
@@ -59,13 +59,30 @@ jobs:
     - name: Build APK
       env:
         ANDROID_HOME: ${{ env.ANDROID_HOME }}
+        RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
         RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
       run: |
-        echo "${{ secrets.RELEASE_KEYSTORE_B64 }}" | base64 -d > /tmp/quswis-release.keystore
-        export RELEASE_KEYSTORE=/tmp/quswis-release.keystore
+        test -n "$RELEASE_KEYSTORE_B64" && test -n "$RELEASE_KEYSTORE_PASS" || {
+          echo "::error::The existing release signing secrets are required."
+          exit 1
+        }
+        umask 077
+        export RELEASE_KEYSTORE="$(mktemp "$RUNNER_TEMP/quswis-release.XXXXXX")"
+        trap 'rm -f "$RELEASE_KEYSTORE"' EXIT
+        printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$RELEASE_KEYSTORE"
         test -s "$RELEASE_KEYSTORE"
+        unset RELEASE_KEYSTORE_B64
         chmod +x build.sh
-        VERSION_NAME="1.0.224" VERSION_CODE="224" ./build.sh
+        case "$GITHUB_REF_NAME" in
+          main|fix/issue-3-launcher) VERSION_NAME=1.0.289 VERSION_CODE=289 ./build.sh ;;
+          *) VERSION_NAME=1.0.224 VERSION_CODE=224 ./build.sh ;;
+        esac
+        SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        certificate=$("$SDK/build-tools/34.0.0/apksigner" verify --print-certs build/tvos-home.apk)
+        if ! grep -Fxq 'Signer #1 certificate SHA-256 digest: 542cbe09cd342ce1d3b7caa373913d6e343b7888892ab3ecc96a7628d729612e' <<< "$certificate"; then
+          echo "::error::APK signer differs from the published v1.0.224 APK."
+          exit 1
+        fi
         mkdir -p dist
         cp build/tvos-home.apk dist/Quswis-tvOS-Launcher.apk
         ls -lh dist/Quswis-tvOS-Launcher.apk
@@ -73,7 +90,7 @@ jobs:
     - name: Upload APK artifact immediately
       uses: actions/upload-artifact@v4
       with:
-        name: Quswis-tvOS-Launcher-1.0.224
+        name: Quswis-tvOS-Launcher-candidate
         path: dist/Quswis-tvOS-Launcher.apk
         if-no-files-found: error
 
@@ -97,9 +114,18 @@ jobs:
     - name: Build native remote smoke test
       env:
         RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+        RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
       run: |
-        echo "${{ secrets.RELEASE_KEYSTORE_B64 }}" | base64 -d > /tmp/quswis-release.keystore
-        export RELEASE_KEYSTORE=/tmp/quswis-release.keystore
+        test -n "$RELEASE_KEYSTORE_B64" && test -n "$RELEASE_KEYSTORE_PASS" || {
+          echo "::error::The existing release signing secrets are required."
+          exit 1
+        }
+        umask 077
+        export RELEASE_KEYSTORE="$(mktemp "$RUNNER_TEMP/quswis-release.XXXXXX")"
+        trap 'rm -f "$RELEASE_KEYSTORE"' EXIT
+        printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$RELEASE_KEYSTORE"
+        test -s "$RELEASE_KEYSTORE"
+        unset RELEASE_KEYSTORE_B64
         SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
         JAR="$SDK/platforms/android-34/android.jar"
         BT="$SDK/build-tools/34.0.0"
@@ -161,12 +187,12 @@ jobs:
       uses: softprops/action-gh-release@v2
       if: success() && github.ref == 'refs/heads/main'
       with:
-        tag_name: v1.0.224
-        name: OUSWIS 1.0.224
+        tag_name: v1.0.289
+        name: OUSWIS 1.0.289
         body: |
-          نفس كود التطبيق والخلفيات والوظائف في الإصدار 1.0.222.
-          تغيير رقم الإصدار فقط إلى 1.0.224 للسماح بالتثبيت فوق 1.0.223 دون حذف البيانات.
-          لا تتضمن هذه النسخة خلفيتي Quswis Night وQuswis Classic المضافتين أخيرًا.
+          Version-Code: 289
+
+          تحديث مركز المباريات وإضافة قنوات اشتراكي IPTV وإصلاح فحص التحديثات.
         prerelease: false
         files: |
           dist/Quswis-tvOS-Launcher.apk

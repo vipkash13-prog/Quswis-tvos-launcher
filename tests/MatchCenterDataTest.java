@@ -19,13 +19,14 @@ public final class MatchCenterDataTest {
         check(MatchCenterData.select(matches,selected,0,now,5).size()==5);
         check(MatchCenterData.select(matches,selected,0,now,Integer.MAX_VALUE).size()==matches.size());
         JSONObject tomorrow=copy(matches.get(0));tomorrow.getJSONObject("fixture").put("id","tomorrow-only").put("date","2026-11-05T17:45Z");
-        check(MatchCenterData.select(Collections.singletonList(tomorrow),selected,0,now,Integer.MAX_VALUE).isEmpty());
+        check(MatchCenterData.select(Collections.singletonList(tomorrow),selected,0,now,Integer.MAX_VALUE).size()==1);
         check(MatchCenterData.select(Collections.singletonList(tomorrow),selected,MatchCenterData.LEAGUE_TAB,now,5).size()==1);
         for(int section:new int[]{MatchCenterData.UPCOMING,MatchCenterData.LIVE,MatchCenterData.RESULTS}){
             List<JSONObject> many=new ArrayList<>();
             for(int i=0;i<601;i++){
                 JSONObject m=copy(matches.get(0));m.getJSONObject("fixture").put("id","pagination-"+i)
                     .put("state",section==MatchCenterData.LIVE?"in":section==MatchCenterData.RESULTS?"post":"pre")
+                    .put("date",section==MatchCenterData.LIVE?"2026-11-03T23:55Z":m.getJSONObject("fixture").getString("date"))
                     .put("completed",section==MatchCenterData.RESULTS)
                     .put("statusCode",section==MatchCenterData.LIVE?"STATUS_IN_PROGRESS":section==MatchCenterData.RESULTS?"STATUS_FULL_TIME":"STATUS_SCHEDULED");many.add(m);
             }
@@ -50,6 +51,8 @@ public final class MatchCenterDataTest {
         check(late.getJSONObject("goals").getString("home").equals("0"));
         List<JSONObject> duplicates=new ArrayList<>();duplicates.add(late);duplicates.add(copy(late));
         check(MatchCenterData.select(duplicates,selected,1,now,500).size()==1);
+        JSONObject stale=copy(late);stale.getJSONObject("fixture").put("stale",true);
+        check(MatchCenterData.select(Collections.singletonList(stale),selected,1,now,5).isEmpty());
         JSONObject invalid=copy(late);invalid.getJSONObject("fixture").put("date","not-a-date");
         check(MatchCenterData.select(Collections.singletonList(invalid),selected,1,now,5).isEmpty());
         JSONObject national=new JSONObject(Files.readString(Path.of("tests/fixtures/espn-saudi-schedule.json")));

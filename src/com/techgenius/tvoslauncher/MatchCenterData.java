@@ -39,9 +39,12 @@ final class MatchCenterData {
             JSONObject f=m.optJSONObject("fixture");if(f==null||!chosen.contains(f.optString("leagueId")))continue;
             Date when=FootballData.parseDate(f.optString("date"));if(when==null)continue;
             String state=f.optString("state"),code=f.optString("statusCode");
-            boolean include=tab==LIVE?"in".equals(state):tab==RESULTS?
+            boolean valid=!code.contains("CANCEL")&&!code.contains("POSTPON");
+            long kickoff=when.getTime();
+            boolean include=tab==LIVE?valid&&"in".equals(state)&&!f.optBoolean("stale")
+                    &&kickoff<=now+3600000L&&kickoff>now-36L*3600000L:tab==RESULTS?
                     "post".equals(state)&&f.optBoolean("completed")&&!code.contains("CANCEL")&&!code.contains("POSTPON")&&today.equals(day(when.getTime())):
-                    "pre".equals(state)&&when.getTime()>=now&&!code.contains("CANCEL")&&(tab!=UPCOMING||today.equals(day(when.getTime())));
+                    valid&&"pre".equals(state)&&kickoff>=now;
             if(!include)continue;
             String id=f.optString("id");String key=id.isEmpty()?f.optString("leagueId")+"|"+when.getTime()+"|"+m.optJSONObject("teams"):id;
             if(seen.add(key))result.add(m);
