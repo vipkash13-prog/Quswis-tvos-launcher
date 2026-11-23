@@ -76,6 +76,8 @@ jobs:
         ls -lh dist/Quswis-tvOS-Launcher.apk
 
     - name: Upload APK artifact immediately
+      # The account's artifact storage is full; the APK is published on the release page instead.
+      continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
         name: Quswis-tvOS-Launcher-1.0.224
@@ -214,6 +216,8 @@ jobs:
         ls -la dist/shots 2>/dev/null | head -40 || true
 
     - name: Upload APK, screenshots and logs
+      # The account's artifact storage is full; the APK is published on the release page instead.
+      continue-on-error: true
       if: always()
       uses: actions/upload-artifact@v4
       with:
