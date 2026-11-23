@@ -208,10 +208,11 @@ public class MainActivity extends Activity {
         int v = shouldShowInfoPills() ? View.VISIBLE : View.GONE;
         if (newsShortcut != null) newsShortcut.setVisibility(WorldNews.enabled(this) ? v : View.GONE);
         if (liveShortcut != null) liveShortcut.setVisibility(LiveStream.enabled(this) ? v : View.GONE);
+        if (vodShortcut != null) vodShortcut.setVisibility(LiveStream.enabled(this) ? v : View.GONE);
         if (quranShortcut != null) quranShortcut.setVisibility(View.GONE);
     }
 
-    View footballShortcut, newsShortcut, liveShortcut, quranShortcut;
+    View footballShortcut, newsShortcut, liveShortcut, vodShortcut, quranShortcut;
     FrameLayout root;
     OuswisSmartOverlay ouswisSmartOverlay;
     ImageView wallView;
@@ -539,6 +540,7 @@ public class MainActivity extends Activity {
         if (matchCenterDialog != null) matchCenterDialog.dispose();
         if (globalNewsDialog != null) globalNewsDialog.dispose();
         if (liveTvDialog != null) liveTvDialog.dispose();
+        if (vodDialog != null) vodDialog.dispose();
         if (prayerGlassDialog != null) prayerGlassDialog.dispose();
         QuranRadio.setListener(null);
         QuranRadio.stop();
@@ -582,6 +584,7 @@ public class MainActivity extends Activity {
         if (matchCenterDialog != null) matchCenterDialog.dispose();
         if (globalNewsDialog != null) globalNewsDialog.dispose();
         if (liveTvDialog != null) liveTvDialog.dispose();
+        if (vodDialog != null) vodDialog.dispose();
         if (prayerGlassDialog != null) prayerGlassDialog.dispose();
         super.onDestroy();
         if (pkgReceiver != null) unregisterReceiver(pkgReceiver);
@@ -954,6 +957,8 @@ public class MainActivity extends Activity {
         // World news and live broadcast: the same glass pill, directly under the football one.
         newsShortcut = makeInfoPill(3, "الأخبار العالمية", "🌍", this::showNewsPanel);
         liveShortcut = makeInfoPill(4, "البث المباشر", "📡", this::openLiveBroadcast);
+        // Movies and series from the same Xtream account: one more lens of the same kind, directly under live.
+        vodShortcut = makeInfoPill(5, "أفلام ومسلسلات", "🎬", this::openVod);
         // Quran radio: top row, directly to the right of the weather pill.
         // Quran and radio are available inside Islamic Services, not as an extra Home lens.
         quranShortcut = null;
@@ -964,6 +969,7 @@ public class MainActivity extends Activity {
             if (quranShortcut != null && quranShortcut.getVisibility() == View.VISIBLE) quranShortcut.setAlpha(a);
             if (newsShortcut != null && newsShortcut.getVisibility() == View.VISIBLE) newsShortcut.setAlpha(a);
             if (liveShortcut != null && liveShortcut.getVisibility() == View.VISIBLE) liveShortcut.setAlpha(a);
+            if (vodShortcut != null && vodShortcut.getVisibility() == View.VISIBLE) vodShortcut.setAlpha(a);
             return true;
         });
 
@@ -974,6 +980,7 @@ public class MainActivity extends Activity {
         footballShortcut.bringToFront();
         newsShortcut.bringToFront();
         liveShortcut.bringToFront();
+        vodShortcut.bringToFront();
         if (quranShortcut != null) quranShortcut.bringToFront();
         updateWeather();
 
@@ -2167,7 +2174,7 @@ public class MainActivity extends Activity {
         View focused = getCurrentFocus();
         boolean known = tiles.contains(focused) || statusFocused() || focused == shelfView
                 || focused == switcher || focused == weatherCard || focused == prayerCard || focused == footballShortcut
-                || focused == newsShortcut || focused == liveShortcut || focused == quranShortcut;
+                || focused == newsShortcut || focused == liveShortcut || focused == vodShortcut || focused == quranShortcut;
         if (!known || !visibleClassicFocus(focused)) {
             if (!tiles.isEmpty()) focusIndex(focusedIndex);
             else if (ccButton != null) ccButton.requestFocus();
@@ -4623,7 +4630,7 @@ public class MainActivity extends Activity {
      */
     void enterIdle() {
         if (idle || !resumed || !heroShown || heroItems.isEmpty() || continueMode() || folderMode
-                || launchOverlay != null || pickerLayer != null || prayerGlassDialog != null || matchCenterDialog != null || globalNewsDialog != null || liveTvDialog != null || menuLayer != null || moveIndex >= 0) {
+                || launchOverlay != null || pickerLayer != null || prayerGlassDialog != null || matchCenterDialog != null || globalNewsDialog != null || liveTvDialog != null || vodDialog != null || menuLayer != null || moveIndex >= 0) {
             resetIdle();
             return;
         }
@@ -4690,7 +4697,7 @@ public class MainActivity extends Activity {
 
     void layoutInfoShortcuts() {
         if (weatherCard == null || prayerCard == null || footballShortcut == null) return;
-        View[] views = {weatherCard, prayerCard, footballShortcut, newsShortcut, liveShortcut};
+        View[] views = {weatherCard, prayerCard, footballShortcut, newsShortcut, liveShortcut, vodShortcut};
         for (int i = 0; i < views.length; i++) {
             if (views[i] == null) continue;
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) views[i].getLayoutParams();
@@ -4720,6 +4727,7 @@ public class MainActivity extends Activity {
         if (FootballScores.enabled(this) && visibleClassicFocus(footballShortcut)) views.add(footballShortcut);
         if (visibleClassicFocus(newsShortcut)) views.add(newsShortcut);
         if (visibleClassicFocus(liveShortcut)) views.add(liveShortcut);
+        if (visibleClassicFocus(vodShortcut)) views.add(vodShortcut);
         return views;
     }
 
@@ -4805,7 +4813,7 @@ public class MainActivity extends Activity {
     /** Hides or restores the weather / prayer / football shortcuts while the Control Panel window is open. */
     void hideInfoHud(boolean hide) {
         infoHudHidden = hide;
-        View[] hud = {weatherCard, prayerCard, footballShortcut, newsShortcut, liveShortcut, quranShortcut};
+        View[] hud = {weatherCard, prayerCard, footballShortcut, newsShortcut, liveShortcut, vodShortcut, quranShortcut};
         for (View v : hud) {
             if (v == null) continue;
             v.animate().cancel();
@@ -4815,7 +4823,7 @@ public class MainActivity extends Activity {
 
     /** Draws Home for a blurred backdrop without the info shortcuts, so they are not baked into the blur. */
     void drawRootWithoutInfoHud(Canvas c) {
-        View[] hud = {weatherCard, prayerCard, footballShortcut, newsShortcut, liveShortcut, quranShortcut};
+        View[] hud = {weatherCard, prayerCard, footballShortcut, newsShortcut, liveShortcut, vodShortcut, quranShortcut};
         float[] saved = new float[hud.length];
         for (int i = 0; i < hud.length; i++) {
             if (hud[i] == null) continue;
@@ -4901,6 +4909,7 @@ public class MainActivity extends Activity {
     MatchCenterDialog matchCenterDialog;
     GlobalNewsDialog globalNewsDialog;
     LiveTvDialog liveTvDialog;
+    VodDialog vodDialog;
 
     void showFootballPanel() {
         stopSway(null);
@@ -4999,6 +5008,12 @@ public class MainActivity extends Activity {
     void openLiveBroadcast() {
         stopSway(null);
         LiveTvDialog.open(this, liveShortcut);
+    }
+
+    /** Movies and series from the user's Xtream account, in their own full-screen window. */
+    void openVod() {
+        stopSway(null);
+        VodDialog.open(this, vodShortcut);
     }
 
     void openLegacyLiveBroadcast() {

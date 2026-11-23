@@ -1,0 +1,8 @@
+[{"num":1,"name":"الفيل الأزرق","stream_type":"movie","stream_id":101,"stream_icon":"http://127.0.0.1:8099/posters/101.png","rating":"7.8","added":"1700000000","category_id":"10","container_extension":"mp4"},
+ {"num":2,"name":"Inception","stream_type":"movie","stream_id":"102","stream_icon":"http://127.0.0.1:8099/posters/102.png","rating":"8.8","added":"1710000000","category_id":"11","container_extension":"mkv"},
+ {"num":3,"name":"Toy Story - مدبلج","stream_type":"movie","stream_id":103,"stream_icon":"javascript:alert(1)","rating":"","added":1720000000,"category_id":"12","container_extension":"m p 4"},
+ {"num":4,"name":"Hidden","stream_type":"movie","stream_id":104,"stream_icon":"","rating":"5","added":"1","category_id":"13","container_extension":"mp4"},
+ {"num":5,"name":"Something XXX","stream_type":"movie","stream_id":105,"stream_icon":"","rating":"5","added":"1","category_id":"10","container_extension":"mp4"},
+ {"num":6,"name":"Duplicate","stream_type":"movie","stream_id":101,"stream_icon":"","rating":"5","added":"1","category_id":"10","container_extension":"mp4"},
+ {"num":7,"name":"Bad id","stream_type":"movie","stream_id":"abc","stream_icon":"","rating":"5","added":"1","category_id":"10","container_extension":"mp4"},
+ {"num":8,"name":"The Matrix [Multi Sub]","stream_type":"movie","stream_id":108,"stream_icon":"http://127.0.0.1:8099/posters/108.png","rating":"99","added":"1690000000","category_id":"10","container_extension":"mp4"}]

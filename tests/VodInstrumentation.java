@@ -1,0 +1,255 @@
+package com.techgenius.tvoslauncher;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.View;
+import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.concurrent.Callable;
+
+/**
+ * Drives the real launcher on Android 14 against a local Xtream-style server (127.0.0.1:8099):
+ * the new "أفلام ومسلسلات" lens in the classic look and in the night-scenes look, posters, filters,
+ * details, real playback, Arabic sound / Arabic subtitles defaults, the sound and subtitle menu,
+ * remote seeking and resume.
+ */
+@androidx.media3.common.util.UnstableApi
+public final class VodInstrumentation extends Instrumentation {
+    private MainActivity host;
+    private String size = "1080";
+
+    private void check(boolean ok, String msg) { if (!ok) throw new AssertionError(msg); }
+    private void progress(String s) { Bundle b = new Bundle(); b.putString("stream", s + "\n"); sendStatus(1, b); android.util.Log.i("VodTest", s); }
+    private boolean waitFor(Callable<Boolean> c, int seconds) throws Exception {
+        long end = SystemClock.uptimeMillis() + seconds * 1000L;
+        while (SystemClock.uptimeMillis() < end) {
+            final boolean[] r = {false}; final Throwable[] err = {null};
+            runOnMainSync(() -> { try { r[0] = c.call(); } catch (Throwable t) { err[0] = t; } });
+            if (err[0] == null && r[0]) return true;
+            SystemClock.sleep(250);
+        }
+        return false;
+    }
+    private <T> T main(Callable<T> c) {
+        Object[] r = {null}; Throwable[] err = {null};
+        runOnMainSync(() -> { try { r[0] = c.call(); } catch (Throwable t) { err[0] = t; } });
+        if (err[0] != null) throw new RuntimeException(err[0]);
+        @SuppressWarnings("unchecked") T t = (T) r[0];
+        return t;
+    }
+    private void key(int code) { sendKeyDownUpSync(code); waitForIdleSync(); SystemClock.sleep(250); }
+    private void shot(String name) {
+        try {
+            SystemClock.sleep(700);
+            Bitmap b = getUiAutomation().takeScreenshot();
+            if (b == null) { progress("VOD_SHOT_MISSING " + name); return; }
+            File f = new File(getTargetContext().getExternalFilesDir(null), "vod-" + name + "-" + size + ".png");
+            try (FileOutputStream out = new FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.PNG, 100, out); }
+            progress("VOD_SHOT " + f.getName());
+        } catch (Throwable t) { progress("VOD_SHOT_FAILED " + name + " " + t); }
+    }
+    private VodDialog dialog() { return host.vodDialog; }
+    private View focus() { return main(() -> dialog() != null ? dialog().getCurrentFocus() : host.getCurrentFocus()); }
+
+    private MainActivity launch(String look) throws Exception {
+        Context ctx = getTargetContext();
+        Scenes.setLook(ctx, look);
+        Intent i = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        MainActivity a = (MainActivity) startActivitySync(i);
+        waitForIdleSync();
+        SystemClock.sleep(2500);
+        return a;
+    }
+
+    /** Lens exists, sits directly under the live lens with the same size, and is visible. */
+    private void checkLens(String look) throws Exception {
+        check(waitFor(() -> host.vodShortcut != null && host.vodShortcut.getVisibility() == View.VISIBLE && host.vodShortcut.isAttachedToWindow(), 15),
+                look + ": movies lens is not visible");
+        int[] live = main(() -> { int[] p = new int[2]; host.liveShortcut.getLocationOnScreen(p); return new int[]{p[0], p[1], host.liveShortcut.getWidth(), host.liveShortcut.getHeight()}; });
+        int[] vod = main(() -> { int[] p = new int[2]; host.vodShortcut.getLocationOnScreen(p); return new int[]{p[0], p[1], host.vodShortcut.getWidth(), host.vodShortcut.getHeight()}; });
+        String label = main(() -> String.valueOf(((TextView) ((android.widget.LinearLayout) host.vodShortcut).getChildAt(0)).getText()));
+        progress("VOD_LENS " + look + " live=" + java.util.Arrays.toString(live) + " vod=" + java.util.Arrays.toString(vod) + " label=" + label);
+        check("أفلام ومسلسلات".equals(label), "lens label");
+        check(vod[0] == live[0] && vod[2] == live[2] && vod[3] == live[3], look + ": lens must match the live lens size and column");
+        check(vod[1] > live[1] + live[3] - 2, look + ": lens must be directly under the live lens");
+        int screenH = main(() -> host.getWindow().getDecorView().getHeight());
+        check(vod[1] + vod[3] < screenH, look + ": lens must be fully on screen");
+    }
+
+    private int count() { return main(() -> dialog().adapter.getCount()); }
+
+    @Override public void onCreate(Bundle args) { super.onCreate(args); if (args != null && args.getString("size") != null) size = args.getString("size"); start(); }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            Context ctx = getTargetContext();
+            ctx.getSharedPreferences("setup", 0).edit().putBoolean("setup_done", true).commit();
+            Profiles.homePrefs(ctx).edit().putBoolean("asked_default_home", true).commit();
+            ctx.getSharedPreferences("livestream", 0).edit().putBoolean("enabled", true).commit();
+            ctx.getSharedPreferences("vod_progress", 0).edit().clear().commit();
+            new File(ctx.getFilesDir(), "vod/movies.json").delete();
+            XtreamAccount.save(ctx, "http://127.0.0.1:8099", "test", "secret");
+
+            // ---- Classic look ----
+            host = launch(Scenes.LOOK_CLASSIC);
+            checkLens("classic");
+            shot("home-classic");
+            runOnMainSync(() -> host.liveShortcut.requestFocus());
+            key(KeyEvent.KEYCODE_DPAD_DOWN);
+            check(main(() -> host.getCurrentFocus() == host.vodShortcut), "classic: DPAD_DOWN from live must reach the movies lens, got " + main(() -> host.getCurrentFocus()));
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> dialog() != null && dialog().isShowing(), 10), "classic: OK on the lens must open the movies window");
+            progress("VOD_OPEN_CLASSIC_OK");
+
+            // ---- Library, adult hidden, posters ----
+            check(waitFor(() -> dialog().library != null && dialog().adapter.getCount() > 0, 60), "movies did not load");
+            progress("VOD_MOVIES " + count());
+            check(count() == 4, "4 movies expected (adult hidden), got " + count());
+            for (XtreamVodData.Category c : dialog().categories.items) check(!XtreamVodData.adult(c.name), "adult category shown: " + c.name);
+            check(waitFor(() -> {
+                int ready = 0;
+                for (int i = 0; i < dialog().grid.getChildCount(); i++) {
+                    View card = dialog().grid.getChildAt(i);
+                    if (card instanceof android.widget.FrameLayout && LiveTvImages.ready((android.widget.ImageView) ((android.widget.FrameLayout) card).getChildAt(0))) ready++;
+                }
+                return ready >= 3;
+            }, 30), "posters did not load");
+            runOnMainSync(() -> dialog().grid.requestFocus());
+            waitForIdleSync();
+            shot("grid");
+
+            // ---- Filters ----
+            runOnMainSync(() -> dialog().filterDub.performClick());
+            check(count() == 1 && main(() -> dialog().adapter.getItem(0).dubbed), "dubbed filter");
+            runOnMainSync(() -> dialog().filterSub.performClick());
+            check(count() == 2, "subtitled filter, got " + count());
+            runOnMainSync(() -> dialog().filterAll.performClick());
+            check(count() == 4, "all filter");
+            progress("VOD_FILTERS_OK");
+
+            // ---- Movie with one English sound and an Arabic subtitle: original sound + Arabic subtitles ----
+            int blue = main(() -> { for (int i = 0; i < dialog().adapter.getCount(); i++) if ("101".equals(dialog().adapter.getItem(i).id)) return i; return -1; });
+            check(blue >= 0, "movie 101 listed");
+            runOnMainSync(() -> { dialog().grid.requestFocus(); dialog().grid.setSelection(blue); });
+            waitForIdleSync();
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> dialog().details != null, 10), "details did not open");
+            View play = focus();
+            check(play instanceof TextView && String.valueOf(((TextView) play).getText()).contains("تشغيل"), "Play must have focus, got " + play);
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> dialog().player != null && dialog().player.rendered, 60), "movie 101 did not render a frame; status=" + main(() -> dialog().playerStatus == null ? "" : String.valueOf(dialog().playerStatus.getText())));
+            check(waitFor(() -> dialog().player.subtitlesOn() && dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_TEXT).size() == 1
+                    && dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_TEXT).get(0).selected, 20), "Arabic subtitles must be on for a file without Arabic sound");
+            check(waitFor(() -> dialog().subtitle != null && dialog().subtitle.getText().toString().contains("مرحبا"), 20), "Arabic subtitle text did not show");
+            progress("VOD_ARABIC_SUBTITLES_OK audio=" + main(() -> dialog().player.selectedAudio()));
+            shot("player-subtitles");
+            key(KeyEvent.KEYCODE_DPAD_DOWN);
+            check(waitFor(() -> dialog().tracksPanel != null, 5), "sound/subtitle menu did not open");
+            String menu = main(() -> allText(dialog().tracksPanel));
+            progress("VOD_MENU_101 " + menu.replace('\n', '|'));
+            check(menu.contains("صوت واحد فقط"), "single-sound file must say there are no other options");
+            check(menu.contains("العربية") && menu.contains("الإنجليزية"), "menu lists languages by name");
+            key(KeyEvent.KEYCODE_BACK);
+            check(waitFor(() -> dialog().tracksPanel == null, 5), "menu did not close");
+            key(KeyEvent.KEYCODE_BACK);
+            check(waitFor(() -> dialog().playerLayer == null && dialog().details != null, 10), "BACK must return from the player to the details");
+            key(KeyEvent.KEYCODE_BACK);
+            check(waitFor(() -> dialog().details == null, 5), "BACK must close the details");
+
+            // ---- Movie with Arabic + English sound: Arabic sound, no subtitles; menu; seek; resume ----
+            int inception = main(() -> { for (int i = 0; i < dialog().adapter.getCount(); i++) if ("102".equals(dialog().adapter.getItem(i).id)) return i; return -1; });
+            runOnMainSync(() -> { dialog().grid.requestFocus(); dialog().grid.setSelection(inception); });
+            waitForIdleSync();
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> dialog().details != null && dialog().currentInfo != null, 20), "details with info did not open");
+            shot("details");
+            String detailText = main(() -> allText(dialog().details));
+            check(detailText.contains("2010") && detailText.contains("خيال علمي") && detailText.contains("لص يسرق"), "details text: " + detailText.replace('\n', '|'));
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> dialog().player != null && dialog().player.rendered, 60), "movie 102 did not render");
+            check(waitFor(() -> VodPlayer.arabic(dialog().player.selectedAudio()), 20), "Arabic sound must be chosen by default, got " + main(() -> dialog().player.selectedAudio()));
+            check(!main(() -> dialog().player.subtitlesOn()), "no subtitles over Arabic sound by default");
+            progress("VOD_ARABIC_AUDIO_DEFAULT_OK");
+
+            long before = main(() -> dialog().player.position());
+            for (int i = 0; i < 4; i++) key(KeyEvent.KEYCODE_DPAD_RIGHT);
+            check(waitFor(() -> dialog().player.position() >= before + 35_000, 15), "RIGHT must seek forward; before=" + before + " now=" + main(() -> dialog().player.position()));
+            long ahead = main(() -> dialog().player.position());
+            key(KeyEvent.KEYCODE_DPAD_LEFT);
+            check(waitFor(() -> dialog().player.position() <= ahead - 5_000, 15), "LEFT must seek back; ahead=" + ahead + " now=" + main(() -> dialog().player.position()));
+            key(KeyEvent.KEYCODE_DPAD_RIGHT);
+            check(waitFor(() -> dialog().progressFill.getWidth() > 0 && dialog().progressFill.getLeft() == 0, 5), "progress bar must fill from the left");
+            progress("VOD_SEEK_OK pos=" + main(() -> dialog().player.position()) + " fill=" + main(() -> dialog().progressFill.getWidth()));
+            shot("player-controls");
+
+            key(KeyEvent.KEYCODE_DPAD_DOWN);
+            check(waitFor(() -> dialog().tracksPanel != null && dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_AUDIO).size() == 2, 5), "menu with 2 sounds");
+            shot("tracks");
+            VodPlayer.Choice english = main(() -> { for (VodPlayer.Choice c : dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_AUDIO)) if (!VodPlayer.arabic(c.language)) return c; return null; });
+            check(english != null, "English sound listed");
+            runOnMainSync(() -> dialog().player.choose(english));
+            check(waitFor(() -> !VodPlayer.arabic(dialog().player.selectedAudio()), 15), "choosing English sound must switch the sound");
+            check("eng".equals(VodProgress.audio(ctx)) || "en".equals(VodProgress.audio(ctx)), "the pick must be remembered, got " + VodProgress.audio(ctx));
+            VodPlayer.Choice arabic = main(() -> { for (VodPlayer.Choice c : dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_AUDIO)) if (VodPlayer.arabic(c.language)) return c; return null; });
+            runOnMainSync(() -> dialog().player.choose(arabic));
+            check(waitFor(() -> VodPlayer.arabic(dialog().player.selectedAudio()), 15), "switch back to Arabic sound");
+            key(KeyEvent.KEYCODE_BACK);
+            progress("VOD_TRACK_MENU_OK");
+
+            long stopped = main(() -> dialog().player.position());
+            key(KeyEvent.KEYCODE_BACK);
+            check(waitFor(() -> dialog().playerLayer == null && dialog().details != null, 10), "back to details");
+            long saved = VodProgress.resume(ctx, VodDialog.KIND, "102");
+            String resume = String.valueOf(((TextView) focus()).getText());
+            progress("VOD_RESUME saved=" + saved + " stopped=" + stopped + " button=" + resume);
+            check(saved > 30_000 && resume.contains("متابعة من"), "resume must be offered");
+            key(KeyEvent.KEYCODE_BACK);
+            key(KeyEvent.KEYCODE_BACK);
+            check(waitFor(() -> host.vodDialog == null, 10), "BACK must close the movies window");
+            check(waitFor(() -> host.getCurrentFocus() == host.vodShortcut, 10), "focus must return to the movies lens");
+            progress("VOD_CLASSIC_OK");
+
+            // ---- Night-scenes look ----
+            host = launch(Scenes.LOOK_SCENES);
+            checkLens("scenes");
+            shot("home-scenes");
+            runOnMainSync(() -> host.liveShortcut.requestFocus());
+            key(KeyEvent.KEYCODE_DPAD_DOWN);
+            check(main(() -> host.getCurrentFocus() == host.vodShortcut), "scenes: DPAD_DOWN from live must reach the movies lens, got " + main(() -> host.getCurrentFocus()));
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> dialog() != null && dialog().isShowing() && dialog().adapter.getCount() == 4, 30), "scenes: the lens must open the movies window");
+            shot("grid-scenes");
+            runOnMainSync(() -> dialog().tabSeries.performClick());
+            check(main(() -> dialog().empty.getVisibility() == View.VISIBLE && String.valueOf(dialog().empty.getText()).contains("المرحلة الثانية")), "series tab explains phase 2");
+            key(KeyEvent.KEYCODE_BACK);
+            check(waitFor(() -> host.vodDialog == null, 10), "scenes: BACK closes the window");
+            progress("VOD_SCENES_OK");
+
+            Scenes.setLook(ctx, Scenes.LOOK_CLASSIC);
+            progress("VOD_UI_OK");
+            result.putString("VOD", "OK");
+            finish(Activity.RESULT_OK, result);
+        } catch (Throwable t) {
+            progress("VOD_FAILED " + t);
+            android.util.Log.e("VodTest", "failed", t);
+            shot("failure");
+            result.putString("VOD", "FAILED " + t);
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private static String allText(View v) {
+        StringBuilder b = new StringBuilder();
+        if (v instanceof TextView) b.append(((TextView) v).getText()).append('\n');
+        if (v instanceof android.view.ViewGroup) for (int i = 0; i < ((android.view.ViewGroup) v).getChildCount(); i++) b.append(allText(((android.view.ViewGroup) v).getChildAt(i)));
+        return b.toString();
+    }
+}

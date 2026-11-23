@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.techgenius.tvoslauncher.vodtest">
+    <application android:label="Movies lens and player test" />
+    <instrumentation android:name="com.techgenius.tvoslauncher.VodInstrumentation"
+        android:targetPackage="com.techgenius.tvoslauncher" />
+</manifest>

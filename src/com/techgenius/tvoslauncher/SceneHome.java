@@ -1789,7 +1789,7 @@ final class SceneHome {
         boolean prayerVisible = prayer != null && prayer.getVisibility() == View.VISIBLE;
         boolean footballVisible = football != null && football.getVisibility() == View.VISIBLE;
         java.util.List<View> pills = new java.util.ArrayList<>();
-        for (View v : new View[]{host.quranShortcut, host.prayerCard, host.footballShortcut, host.newsShortcut, host.liveShortcut}) {
+        for (View v : new View[]{host.quranShortcut, host.prayerCard, host.footballShortcut, host.newsShortcut, host.liveShortcut, host.vodShortcut}) {
             if (v != null && v.getVisibility() == View.VISIBLE) pills.add(v);
         }
         int pillIdx = pills.indexOf(f);
@@ -1800,6 +1800,7 @@ final class SceneHome {
                     else if (f == host.prayerCard) host.showPrayerPanel();
                     else if (f == host.footballShortcut) host.showFootballPanel();
                     else if (f == host.newsShortcut) host.showNewsPanel();
+                    else if (f == host.vodShortcut) host.openVod();
                     else host.openLiveBroadcast();
                 }
                 return true;

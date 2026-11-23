@@ -1,0 +1,248 @@
+name: Movies lens (VOD phase 1) preview
+# Phase 1 of movies and series: the "أفلام ومسلسلات" lens, posters, details and the built-in player.
+# Same build, key and number as main (1.0.224) so it installs over the current version. No merge to main here.
+
+on:
+  push:
+    branches: [ "feature/vod-movies" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+
+    # This project has no Gradle build: build.sh compiles it with the plain Android SDK tools.
+    - name: Install Android SDK platform and build-tools
+      run: |
+        SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+        "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+
+    - name: Prepare original OUSWIS artwork
+      run: |
+        mkdir -p res/drawable
+        curl --fail --location --retry 3 --silent --show-error "https://raw.githubusercontent.com/vipkash13-prog/Quswis-tvos-launcher/fc5e990fb6c9ef48e1513fe31355a102c69029bb/assets/app-logos/ouswis-app-icon.png" -o /tmp/ouswis-original.png
+        python3 -m pip install --quiet Pillow
+        python3 - <<'PY'
+        from PIL import Image
+        im=Image.open('/tmp/ouswis-original.png').convert('RGBA')
+        app=Image.new('RGBA',(1024,1024),(20,23,34,255))
+        app_icon=im.resize((790,790),Image.Resampling.LANCZOS)
+        app.alpha_composite(app_icon,(117,117))
+        app.save('res/drawable/ouswis_app_icon.png')
+        # Android TV uses a landscape banner, not a square phone icon.
+        from PIL import ImageDraw, ImageFont
+        canvas=Image.new('RGBA',(320,180),(15,22,36,255))
+        icon=im.resize((146,146),Image.Resampling.LANCZOS)
+        canvas.alpha_composite(icon,(12,17))
+        draw=ImageDraw.Draw(canvas)
+        font_path='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+        font=ImageFont.truetype(font_path,31)
+        draw.text((161,65),'OUSWIS',font=font,fill=(255,255,255,255),stroke_width=0)
+        draw.rounded_rectangle((161,107,302,110),radius=1,fill=(226,171,71,255))
+        canvas.convert('RGB').save('res/drawable/ouswis_tv_banner.png')
+        PY
+
+    - name: Build APK
+      env:
+        ANDROID_HOME: ${{ env.ANDROID_HOME }}
+        RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+      run: |
+        echo "${{ secrets.RELEASE_KEYSTORE_B64 }}" | base64 -d > /tmp/quswis-release.keystore
+        export RELEASE_KEYSTORE=/tmp/quswis-release.keystore
+        test -s "$RELEASE_KEYSTORE"
+        chmod +x build.sh
+        VERSION_NAME="1.0.224" VERSION_CODE="224" ./build.sh
+        mkdir -p dist
+        cp build/tvos-home.apk dist/Quswis-tvOS-Launcher.apk
+        ls -lh dist/Quswis-tvOS-Launcher.apk
+
+    - name: Upload APK artifact immediately
+      uses: actions/upload-artifact@v4
+      with:
+        name: Quswis-tvOS-Launcher-1.0.224
+        path: dist/Quswis-tvOS-Launcher.apk
+        if-no-files-found: error
+
+    - name: Verify prayer regressions and APK signature
+      run: |
+        curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o /tmp/quswis-json.jar
+        mkdir -p /tmp/quswis-prayer-tests
+        python3 - <<'PYTEST'
+        from pathlib import Path
+        source = Path('src/com/techgenius/tvoslauncher/PrayerTimes.java').read_text()
+        clock = source[source.index('final class PrayerPanelClock {'):]
+        Path('/tmp/quswis-prayer-tests/PrayerPanelClock.java').write_text('package com.techgenius.tvoslauncher;\n' + clock)
+        PYTEST
+        javac -encoding UTF-8 -cp /tmp/quswis-json.jar -d /tmp/quswis-prayer-tests src/com/techgenius/tvoslauncher/PrayerPlan.java /tmp/quswis-prayer-tests/PrayerPanelClock.java tests/PrayerPlanTest.java tests/PrayerPanelClockTest.java src/com/techgenius/tvoslauncher/PrayerFocusNavigation.java tests/PrayerFocusNavigationTest.java
+        java -cp /tmp/quswis-prayer-tests:/tmp/quswis-json.jar com.techgenius.tvoslauncher.PrayerPlanTest
+        java -cp /tmp/quswis-prayer-tests:/tmp/quswis-json.jar com.techgenius.tvoslauncher.PrayerPanelClockTest
+        java -cp /tmp/quswis-prayer-tests com.techgenius.tvoslauncher.PrayerFocusNavigationTest
+        javac -encoding UTF-8 -cp /tmp/quswis-json.jar -d /tmp/quswis-prayer-tests src/com/techgenius/tvoslauncher/LiveTvData.java src/com/techgenius/tvoslauncher/XtreamVodData.java tests/XtreamVodDataTest.java
+        java -cp /tmp/quswis-prayer-tests:/tmp/quswis-json.jar com.techgenius.tvoslauncher.XtreamVodDataTest tests/vod-fixtures
+        SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        "$SDK/build-tools/34.0.0/apksigner" verify --verbose dist/Quswis-tvOS-Launcher.apk
+
+    - name: Build native remote smoke test
+      env:
+        RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+      run: |
+        echo "${{ secrets.RELEASE_KEYSTORE_B64 }}" | base64 -d > /tmp/quswis-release.keystore
+        export RELEASE_KEYSTORE=/tmp/quswis-release.keystore
+        SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        JAR="$SDK/platforms/android-34/android.jar"
+        BT="$SDK/build-tools/34.0.0"
+        mkdir -p /tmp/quswis-ui/classes /tmp/quswis-ui/dex
+        "$BT/aapt2" link -o /tmp/quswis-ui/unsigned.apk -I "$JAR" --manifest tests/prayer-window-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
+        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java
+        jar cf /tmp/quswis-ui/app-classes.jar -C build/classes .
+        "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar --output /tmp/quswis-ui/dex /tmp/quswis-ui/classes/com/techgenius/tvoslauncher/PrayerWindowInstrumentation.class
+        (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
+        "$BT/zipalign" -f 4 /tmp/quswis-ui/unsigned.apk /tmp/quswis-ui/aligned.apk
+        "$BT/apksigner" sign --ks "$RELEASE_KEYSTORE" --ks-pass env:RELEASE_KEYSTORE_PASS --ks-key-alias "${RELEASE_KEY_ALIAS:-tvos-release}" --out /tmp/quswis-ui/test.apk /tmp/quswis-ui/aligned.apk
+        sudo chmod 666 /dev/kvm
+
+    - name: Build movies UI test
+      env:
+        RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+      run: |
+        echo "${{ secrets.RELEASE_KEYSTORE_B64 }}" | base64 -d > /tmp/quswis-release.keystore
+        SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+        JAR="$SDK/platforms/android-34/android.jar"
+        BT="$SDK/build-tools/34.0.0"
+        mkdir -p /tmp/vod/classes /tmp/vod/dex
+        "$BT/aapt2" link -o /tmp/vod/unsigned.apk -I "$JAR" --manifest tests/vod-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
+        CP="$JAR:build/classes"; for j in build/deps/*.jar; do CP="$CP:$j"; done
+        javac -encoding UTF-8 --release 11 -cp "$CP" -d /tmp/vod/classes tests/VodInstrumentation.java
+        jar cf /tmp/vod/app-classes.jar -C build/classes .
+        D8_CP=(--classpath /tmp/vod/app-classes.jar); for j in build/deps/*.jar; do D8_CP+=(--classpath "$j"); done
+        "$BT/d8" --min-api 24 --lib "$JAR" "${D8_CP[@]}" --output /tmp/vod/dex $(find /tmp/vod/classes -name '*.class')
+        (cd /tmp/vod/dex && zip -q ../unsigned.apk classes.dex)
+        "$BT/zipalign" -f 4 /tmp/vod/unsigned.apk /tmp/vod/aligned.apk
+        "$BT/apksigner" sign --ks /tmp/quswis-release.keystore --ks-pass env:RELEASE_KEYSTORE_PASS --ks-key-alias "${RELEASE_KEY_ALIAS:-tvos-release}" --out /tmp/vod/test.apk /tmp/vod/aligned.apk
+
+    - name: Make test movies and posters, start the local Xtream-style server
+      run: |
+        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+        mkdir -p /tmp/movies/posters
+        python3 - <<'SRT'
+        lines = []
+        for n in range(36):
+            s, e = n * 5, n * 5 + 5
+            lines.append(f"{n+1}\n00:{s//60:02d}:{s%60:02d},000 --> 00:{e//60:02d}:{e%60:02d},000\nمرحبا بكم - السطر {n+1}\n")
+        open('/tmp/movies/ar.srt', 'w', encoding='utf-8').write("\n".join(lines))
+        SRT
+        ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=15 -f lavfi -i sine=frequency=440 -i /tmp/movies/ar.srt -t 180 \
+          -map 0:v -map 1:a -map 2:s -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -c:s mov_text \
+          -metadata:s:a:0 language=eng -metadata:s:s:0 language=ara -movflags +faststart /tmp/movies/single-audio-arabic-subs.mp4
+        ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=15 -f lavfi -i sine=frequency=440 -f lavfi -i sine=frequency=880 -i /tmp/movies/ar.srt -t 180 \
+          -map 0:v -map 1:a -map 2:a -map 3:s -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -c:s srt \
+          -metadata:s:a:0 language=eng -metadata:s:a:1 language=ara -metadata:s:s:0 language=ara /tmp/movies/arabic-and-english.mkv
+        for p in 101:0x7a2e2e 102:0x1e5fb3 108:0x2e7a3d poster.jpg:0x1e5fb3; do
+          name=${p%%:*}; color=${p##*:}; out=/tmp/movies/posters/$name; case $name in *.jpg) ;; *) out=$out.png;; esac
+          ffmpeg -loglevel error -y -f lavfi -i "color=c=$color:s=300x450" -f lavfi -i testsrc2=size=300x200 -filter_complex "[0][1]overlay=0:125" -frames:v 1 -f image2 -c:v png "$out"
+        done
+        ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720 -frames:v 1 -f image2 -c:v png /tmp/movies/posters/back.jpg
+        ffprobe -v error -show_entries stream=index,codec_type,codec_name:stream_tags=language -of compact /tmp/movies/arabic-and-english.mkv
+        ffprobe -v error -show_entries stream=index,codec_type,codec_name:stream_tags=language -of compact /tmp/movies/single-audio-arabic-subs.mp4
+        : > /tmp/vod-requests.log
+        nohup python3 tests/ci-xtream-vod-mock.py /tmp/movies tests/vod-fixtures /tmp/vod-requests.log > /tmp/vod-mock.out 2>&1 &
+        sleep 2
+        curl -fs "http://127.0.0.1:8099/player_api.php?username=test&password=secret&action=get_vod_categories" | head -c 300; echo
+        curl -fsI "http://127.0.0.1:8099/movie/test/secret/102.mkv" | head -3
+
+    - name: Prayer window regression and movies lens test on Android 14 (1080p and 4K)
+      timeout-minutes: 30
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        target: google_apis
+        profile: tv_1080p
+        disable-animations: true
+        emulator-options: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -camera-back none -camera-front none
+        script: |
+          adb shell wm size 1920x1080
+          adb install -r dist/Quswis-tvOS-Launcher.apk
+          adb install -r /tmp/quswis-ui/test.apk
+          adb install -r -t /tmp/vod/test.apk
+          adb reverse tcp:8099 tcp:8099
+          timeout 120 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.PrayerWindowInstrumentation | tee /tmp/quswis-ui/result.txt
+          grep -q PRAYER_UI_OK /tmp/quswis-ui/result.txt
+          adb shell am force-stop com.techgenius.tvoslauncher
+          adb logcat -c
+          timeout 600 adb shell am instrument -w -r -e size 1080 com.techgenius.tvoslauncher.vodtest/com.techgenius.tvoslauncher.VodInstrumentation | tee /tmp/vod-1080.txt
+          adb logcat -d -v brief -t 6000 > dist/vod-logcat-1080.txt
+          mkdir -p dist/shots && adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/. dist/shots/ || true
+          grep -q VOD_UI_OK /tmp/vod-1080.txt
+          adb shell am force-stop com.techgenius.tvoslauncher
+          adb shell wm size 3840x2160
+          adb shell wm density 320
+          timeout 150 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.PrayerWindowInstrumentation | tee /tmp/quswis-ui/result-4k.txt
+          grep -q PRAYER_UI_OK /tmp/quswis-ui/result-4k.txt
+          adb shell am force-stop com.techgenius.tvoslauncher
+          adb logcat -c
+          timeout 600 adb shell am instrument -w -r -e size 4k com.techgenius.tvoslauncher.vodtest/com.techgenius.tvoslauncher.VodInstrumentation | tee /tmp/vod-4k.txt
+          adb logcat -d -v brief -t 6000 > dist/vod-logcat-4k.txt
+          adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/. dist/shots/ || true
+          grep -q VOD_UI_OK /tmp/vod-4k.txt
+
+    - name: Show test evidence
+      if: always()
+      run: |
+        grep -hE "VOD_|PRAYER_UI|FAILED" /tmp/vod-1080.txt /tmp/vod-4k.txt /tmp/quswis-ui/result.txt 2>/dev/null | head -80 || true
+        grep -h -A30 "FATAL EXCEPTION" dist/vod-logcat-*.txt 2>/dev/null | head -80 || true
+        echo "--- requests to the local server:"; head -60 /tmp/vod-requests.log || true
+        ls -la dist/shots 2>/dev/null | head -40 || true
+
+    - name: Upload APK, screenshots and logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: VOD-movies-preview-${{ github.run_number }}
+        path: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/shots/*.png
+          dist/vod-logcat-*.txt
+          /tmp/vod-1080.txt
+          /tmp/vod-4k.txt
+          /tmp/vod-requests.log
+
+    - name: Publish preview APK as a direct download
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: vod-movies-preview-${{ github.run_number }}
+        target_commitish: ${{ github.sha }}
+        name: تجربة أفلام ومسلسلات - المرحلة 1 (تشغيل ${{ github.run_number }})
+        body: |
+          نسخة تجربة للمرحلة الأولى: عدسة «أفلام ومسلسلات» تحت عدسة البث المباشر في الشكلين الكلاسيك والمشاهد الليلية.
+          الأفلام من حساب اكستريم نفسه: ملصقات، تصنيفات، تصفية مدبلج ومترجم، صفحة الفيلم، ومشغل داخلي فيه قائمة الصوت والترجمة.
+          موقعة بالمفتاح الرسمي وبنفس الرقم 1.0.224، تثبت فوق النسخة الحالية. لا دمج في الفرع الرئيسي.
+        prerelease: true
+        make_latest: false
+        fail_on_unmatched_files: true
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/shots/vod-home-classic-1080.png
+          dist/shots/vod-home-scenes-1080.png
+          dist/shots/vod-grid-1080.png
+          dist/shots/vod-details-1080.png
+          dist/shots/vod-player-subtitles-1080.png
+          dist/shots/vod-tracks-1080.png
+          dist/shots/vod-grid-4k.png
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
