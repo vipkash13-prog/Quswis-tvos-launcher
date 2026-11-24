@@ -235,6 +235,9 @@ public final class VodInstrumentation extends Instrumentation {
             check(waitFor(() -> dialog().progressFill.getWidth() > 0 && dialog().progressFill.getLeft() == 0, 5), "progress bar must fill from the left");
             key(KeyEvent.KEYCODE_DPAD_CENTER);
             check(waitFor(() -> dialog().player.playing(), 10), "OK must resume the movie");
+            // Pause again for the menu checks (no sound card in the emulator: playback can run ahead and end the movie).
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> !dialog().player.playing(), 10), "OK must pause the movie again");
             progress("VOD_SEEK_OK pos=" + main(() -> dialog().player.position()) + " fill=" + main(() -> dialog().progressFill.getWidth()));
             shot("player-controls");
 
