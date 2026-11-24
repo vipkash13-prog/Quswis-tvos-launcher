@@ -77,10 +77,12 @@ public final class PrayerWindowInstrumentation extends Instrumentation {
             // Same requirement as before, checked on the test thread (a failed check inside runOnMainSync crashed the
             // whole app without saying where focus went) and given time for Home's window focus to settle.
             final View[] focused = new View[1];
-            long focusDeadline = SystemClock.uptimeMillis() + 5000;
+            long focusDeadline = SystemClock.uptimeMillis() + 10000;
             do { runOnMainSync(() -> focused[0] = host.getCurrentFocus()); if (focused[0] == host.prayerCard) break; SystemClock.sleep(100); }
             while (SystemClock.uptimeMillis() < focusDeadline);
-            check(focused[0]==host.prayerCard,"BACK did not restore prayer lens focus; focus="+focused[0]);
+            final String[] why = new String[1];
+            runOnMainSync(() -> why[0] = " windowFocus="+host.hasWindowFocus()+" visible="+host.visibleClassicFocus(host.prayerCard)+" alpha="+host.prayerCard.getAlpha()+" shown="+host.prayerCard.isShown()+" touch="+host.prayerCard.isInTouchMode());
+            check(focused[0]==host.prayerCard,"BACK did not restore prayer lens focus; focus="+focused[0]+why[0]);
             result.putString("stream","PRAYER_UI_OK: both DPAD directions, wraparound, Home lens removal and BACK focus passed\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable error){

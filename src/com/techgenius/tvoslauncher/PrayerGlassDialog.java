@@ -189,7 +189,9 @@ final class PrayerGlassDialog extends Dialog implements SharedPreferences.OnShar
             View target=returnFocus;
             if(target==null)return;
             if(host.resumed&&host.hasWindowFocus()&&target.isAttachedToWindow()&&host.visibleClassicFocus(target)&&target.requestFocusFromTouch()&&host.getCurrentFocus()==target){host.resetIdle();return;}
-            if(++attempts<60)home.postDelayed(this,40);
+            // Keep trying until Home really has its window back (it can take several seconds on a busy 4K screen).
+            if(++attempts<200)home.postDelayed(this,40);
+            else android.util.Log.w("Quswis-Prayer","lens focus not restored: windowFocus="+host.hasWindowFocus()+" visible="+host.visibleClassicFocus(target)+" focus="+host.getCurrentFocus());
         }},80);
     }
 
