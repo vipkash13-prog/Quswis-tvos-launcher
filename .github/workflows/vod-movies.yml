@@ -146,6 +146,10 @@ jobs:
       run: |
         sudo apt-get update -qq > /dev/null
         sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+        # The pinned 24.04 machine has less free disk; the emulator needs about 7.4 GB for its data partition.
+        sudo apt-get clean
+        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/lib/node_modules "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+        df -h / | tail -1
         mkdir -p /tmp/movies/posters
         python3 - <<'SRT'
         lines = []
