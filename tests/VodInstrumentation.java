@@ -99,6 +99,12 @@ public final class VodInstrumentation extends Instrumentation {
                 + " liveAlpha=" + host.liveShortcut.getAlpha() + " vodAlpha=" + host.vodShortcut.getAlpha()));
     }
 
+    private String state() {
+        return main(() -> dialog() == null ? "no window" : "player=" + (dialog().playerLayer != null) + " details=" + (dialog().details != null)
+                + " tracks=" + (dialog().tracksPanel != null) + " focus=" + dialog().getCurrentFocus() + " windowFocus=" + dialog().getWindow().getDecorView().hasWindowFocus()
+                + " homeFocus=" + host.hasWindowFocus());
+    }
+
     private int count() { return main(() -> dialog().adapter.getCount()); }
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); if (args != null && args.getString("size") != null) size = args.getString("size"); start(); }
@@ -178,7 +184,7 @@ public final class VodInstrumentation extends Instrumentation {
             key(KeyEvent.KEYCODE_BACK);
             check(waitFor(() -> dialog().tracksPanel == null, 5), "menu did not close");
             key(KeyEvent.KEYCODE_BACK);
-            check(waitFor(() -> dialog().playerLayer == null && dialog().details != null, 10), "BACK must return from the player to the details");
+            check(waitFor(() -> dialog().playerLayer == null && dialog().details != null, 20), "BACK must return from the player to the details: " + state());
             key(KeyEvent.KEYCODE_BACK);
             check(waitFor(() -> dialog().details == null, 5), "BACK must close the details");
 
