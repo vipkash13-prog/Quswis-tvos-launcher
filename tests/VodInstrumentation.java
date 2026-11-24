@@ -83,12 +83,20 @@ public final class VodInstrumentation extends Instrumentation {
         check(vod[1] + vod[3] < screenH, look + ": lens must be fully on screen");
     }
 
-    /** Focus the live lens the way the launcher itself does when a window closes (leaves touch mode without moving anything). */
+    /**
+     * Focus the live lens the way the launcher itself does when a window closes, then make sure Home's own
+     * start-up focus (slower at 4K) has not moved it again before the test presses a key.
+     */
     private void focusLive() throws Exception {
-        check(waitFor(() -> host.liveShortcut.requestFocusFromTouch() && host.getCurrentFocus() == host.liveShortcut
-                        && host.visibleClassicFocus(host.liveShortcut) && host.visibleClassicFocus(host.vodShortcut), 8),
-                "live lens could not take focus: " + main(() -> "focus=" + host.getCurrentFocus() + " touch=" + host.liveShortcut.isInTouchMode()
-                        + " liveAlpha=" + host.liveShortcut.getAlpha() + " vodAlpha=" + host.vodShortcut.getAlpha()));
+        long end = SystemClock.uptimeMillis() + 20_000;
+        while (SystemClock.uptimeMillis() < end) {
+            runOnMainSync(() -> host.liveShortcut.requestFocusFromTouch());
+            waitForIdleSync();
+            SystemClock.sleep(1500);
+            if (main(() -> host.getCurrentFocus() == host.liveShortcut && host.visibleClassicFocus(host.liveShortcut) && host.visibleClassicFocus(host.vodShortcut))) return;
+        }
+        throw new AssertionError("live lens could not keep focus: " + main(() -> "focus=" + host.getCurrentFocus() + " touch=" + host.liveShortcut.isInTouchMode()
+                + " liveAlpha=" + host.liveShortcut.getAlpha() + " vodAlpha=" + host.vodShortcut.getAlpha()));
     }
 
     private int count() { return main(() -> dialog().adapter.getCount()); }
