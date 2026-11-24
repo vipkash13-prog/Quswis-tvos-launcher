@@ -170,11 +170,27 @@ final class PrayerGlassDialog extends Dialog implements SharedPreferences.OnShar
             if(ownsRadio){QuranRadio.stopOwned(ownedRadioSession);ownsRadio=false;}
             panorama=null;iconAtlas=null;calendarArt=null;
             if(returnFocus!=null&&returnFocus.isAttachedToWindow())returnFocus.requestFocus();
+            restoreLens();
         });
         UiArtwork.load(host,"prayer-reference/header.png",Math.round(host.screenW*.72f),Math.round(host.screenW*.24f),b->{if(!closing){panorama=b;invalidateArt(surface);}});
         UiArtwork.load(host,"prayer-reference/icons.png",Math.round(host.screenW*.24f),Math.round(host.screenW*.24f),b->{if(!closing){iconAtlas=b;invalidateArt(surface);}});
         UiArtwork.load(host,"prayer-reference/hijri.png",Math.round(host.screenW*.28f),Math.round(host.screenW*.14f),b->{if(!closing){calendarArt=b;if(calendarPicture!=null)calendarPicture.setImageBitmap(b);invalidateArt(surface);}});
         host.prayerGlassDialog=this;
+    }
+
+    /**
+     * One requestFocus while the window is still closing can be lost: Home regains window focus and runs its own
+     * focus restoration a few frames later (later still on a slow 4K screen). Retry like the live TV window does.
+     */
+    private void restoreLens(){
+        View home=host.getWindow().getDecorView();
+        home.postDelayed(new Runnable(){int attempts;public void run(){
+            if(host.isFinishing()||host.isDestroyed()||host.prayerGlassDialog!=null||host.liveTvDialog!=null||host.globalNewsDialog!=null||host.matchCenterDialog!=null)return;
+            View target=returnFocus;
+            if(target==null)return;
+            if(host.resumed&&host.hasWindowFocus()&&target.isAttachedToWindow()&&host.visibleClassicFocus(target)&&target.requestFocusFromTouch()&&host.getCurrentFocus()==target){host.resetIdle();return;}
+            if(++attempts<60)home.postDelayed(this,40);
+        }},80);
     }
 
     private void invalidateArt(View view){view.invalidate();if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;for(int n=0;n<group.getChildCount();n++)invalidateArt(group.getChildAt(n));}}
