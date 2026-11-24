@@ -144,6 +144,7 @@ jobs:
 
     - name: Make test movies and posters, start the local Xtream-style server
       run: |
+        sudo apt-get update -qq > /dev/null
         sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
         mkdir -p /tmp/movies/posters
         python3 - <<'SRT'
