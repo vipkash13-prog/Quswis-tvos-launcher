@@ -41,6 +41,7 @@ jobs:
       - name: Upload APK immediately
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: Quswis-tvOS-Launcher-1.0.208
           path: dist/Quswis-tvOS-Launcher.apk
       - name: Build test APK
@@ -106,6 +107,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 1
           name: livefix-evidence
           path: |
             /tmp/livefix.txt

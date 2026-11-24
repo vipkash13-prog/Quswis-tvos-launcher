@@ -85,6 +85,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: Live-TV-preview-${{ github.run_attempt }}
           path: dist/*
       - name: Publish direct APK and actual native previews

@@ -35,5 +35,6 @@ jobs:
           "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/34.0.0/apksigner" verify dist/Quswis-tvOS-Launcher.apk
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: Quswis-IPTV-2088-test
           path: dist/Quswis-tvOS-Launcher.apk
