@@ -3678,11 +3678,18 @@ public class MainActivity extends Activity {
     }
 
     void reload(String focusKey) {
+        // A background reload (an app installed or updated) must never pull focus away from a lens or button the
+        // viewer is on. Recorded cause of the prayer-lens failure: the window returned focus to its lens, then
+        // reloadRun → reload → rebuildDock/focusDock moved it to the dock.
+        View kept = getCurrentFocus();
+        // App tiles are rebuilt and keep following the same app by key, as before.
+        boolean tile = tiles.contains(kept) || (sceneHome != null && sceneHome.dockTiles.contains(kept));
         loadApps();
         if (folderMode && otherApps.isEmpty()) folderMode = false;
         buildGrid();
         if (sceneHome != null) sceneHome.rebuildDock();
         shelfEntry = null;
+        if (kept != null && !tile && kept.isAttachedToWindow() && visibleClassicFocus(kept) && kept.requestFocus()) return;
         if (Scenes.isScenesLook(this) && sceneHome != null) {
             sceneHome.focusDock(Math.min(sceneHome.focusedDockIdx, Math.max(0, sceneHome.dockTiles.size() - 1)));
         } else {
