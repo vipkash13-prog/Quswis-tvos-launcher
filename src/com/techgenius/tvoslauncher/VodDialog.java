@@ -172,7 +172,7 @@ final class VodDialog extends Dialog {
         put(browse, categoryList, 760, 104, 176, 396);
 
         grid = new GridView(host);
-        grid.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        grid.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         grid.setNumColumns(COLUMNS);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setVerticalSpacing(px(10));
@@ -185,12 +185,18 @@ final class VodDialog extends Dialog {
         grid.setVerticalScrollBarEnabled(false);
         grid.setCacheColorHint(Color.TRANSPARENT);
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener((a, v, p, id) -> showDetails(adapter.getItem(p)));
+        grid.setOnItemClickListener((a, v, p, id) -> { XtreamVodData.Movie m = adapter.getItem(p); if (m != null) showDetails(m); });
         grid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> p, View v, int i, long id) { highlight(v); }
+            public void onItemSelected(AdapterView<?> p, View v, int i, long id) {
+                if (adapter.getItem(i) == null && !adapter.items.isEmpty()) { grid.setSelection(adapter.positionOf(adapter.items.size() - 1)); return; }
+                highlight(v);
+            }
             public void onNothingSelected(AdapterView<?> p) { highlight(null); }
         });
-        grid.setOnFocusChangeListener((v, has) -> highlight(has ? grid.getSelectedView() : null));
+        grid.setOnFocusChangeListener((v, has) -> {
+            if (has && adapter.getItem(grid.getSelectedItemPosition()) == null && !adapter.items.isEmpty()) grid.setSelection(adapter.positionOf(0));
+            highlight(has ? grid.getSelectedView() : null);
+        });
         put(browse, grid, 16, 96, 736, 412);
 
         empty = text("جارٍ تحميل الأفلام من حسابك…", 12, true);
@@ -271,7 +277,7 @@ final class VodDialog extends Dialog {
         adapter.notifyDataSetChanged();
         categoryList.setVisibility(series ? View.INVISIBLE : View.VISIBLE);
         grid.setVisibility(series ? View.INVISIBLE : View.VISIBLE);
-        if (!adapter.items.isEmpty()) grid.setSelection(0);
+        if (!adapter.items.isEmpty()) grid.setSelection(adapter.positionOf(0));
         String message;
         if (series) message = "📺 المسلسلات تأتي في المرحلة الثانية بنفس هذا الشكل:\nملصقات، مواسم وحلقات، وصوت وترجمة عربية.";
         else if (library == null) message = "جارٍ تحميل الأفلام من حسابك…";
@@ -327,7 +333,7 @@ final class VodDialog extends Dialog {
     }
 
     private void focusGrid() {
-        if (adapter.getCount() > 0) { grid.requestFocus(); }
+        if (!adapter.items.isEmpty()) { grid.requestFocus(); }
         else categoryList.requestFocus();
     }
 
@@ -366,7 +372,6 @@ final class VodDialog extends Dialog {
 
         LinearLayout column = new LinearLayout(host);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         put(details, column, 60, 56, 616, 420);
         TextView name = text(movie.name, 22, true);
         name.setGravity(Gravity.RIGHT);
@@ -394,23 +399,25 @@ final class VodDialog extends Dialog {
         people.setTextColor(0xB8DDEEFF);
         column.addView(people, margins(new LinearLayout.LayoutParams(-1, -2), 10));
 
+        // Arabic order from the right: play, (from the start), back. Laid out left to right, so added in reverse.
         LinearLayout actions = new LinearLayout(host);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        actions.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        actions.setGravity(Gravity.RIGHT);
         put(details, actions, 60, 440, 616, 40);
         long resume = VodProgress.resume(host, KIND, movie.id);
-        TextView play = button(resume > 0 ? "▶ متابعة من " + XtreamVodData.clock(resume) : "▶ تشغيل", 12, () -> startMovie(resume));
-        actions.addView(play, new LinearLayout.LayoutParams(px(resume > 0 ? 190 : 140), -1));
+        TextView back = button("رجوع", 11, () -> closeDetails(true));
+        actions.addView(back, new LinearLayout.LayoutParams(px(100), -1));
         if (resume > 0) {
             TextView restart = button("↺ من البداية", 11, () -> startMovie(0));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(130), -1);
-            lp.setMarginStart(px(10));
+            lp.leftMargin = px(10);
             actions.addView(restart, lp);
         }
-        TextView back = button("رجوع", 11, () -> closeDetails(true));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(px(100), -1);
-        blp.setMarginStart(px(10));
-        actions.addView(back, blp);
+        TextView play = button(resume > 0 ? "▶ متابعة من " + XtreamVodData.clock(resume) : "▶ تشغيل", 12, () -> startMovie(resume));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(px(resume > 0 ? 190 : 140), -1);
+        plp.leftMargin = px(10);
+        actions.addView(play, plp);
 
         surface.addView(details, new FrameLayout.LayoutParams(-1, -1));
         details.setAlpha(0);
@@ -483,10 +490,6 @@ final class VodDialog extends Dialog {
         subtitle.setMaxLines(3);
         subtitle.setShadowLayer(px(2), 0, px(1), Color.BLACK);
         subtitle.setBackgroundColor(0x00000000);
-        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        slp.bottomMargin = px(40);
-        slp.leftMargin = px(60); slp.rightMargin = px(60);
-        playerLayer.addView(subtitle, slp);
 
         playerStatus = text("جارٍ الاتصال…", 12, true);
         playerStatus.setSingleLine(false);
@@ -532,6 +535,10 @@ final class VodDialog extends Dialog {
         tm.topMargin = px(6);
         playerControls.addView(times, tm);
         playerLayer.addView(playerControls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        slp.bottomMargin = px(40);
+        slp.leftMargin = px(60); slp.rightMargin = px(60);
+        playerLayer.addView(subtitle, slp);
 
         surface.addView(playerLayer, new FrameLayout.LayoutParams(-1, -1));
         texture.requestFocus();
@@ -588,6 +595,7 @@ final class VodDialog extends Dialog {
         if (playerControls == null) return;
         playerControls.animate().cancel();
         playerControls.animate().alpha(show ? 1f : 0f).setDuration(show ? 120 : 300).start();
+        if (subtitle != null) subtitle.animate().translationY(show ? -px(70) : 0).setDuration(show ? 120 : 300).start();
         if (show) { updateProgress(); scheduleHide(); }
     }
 
@@ -692,10 +700,15 @@ final class VodDialog extends Dialog {
         if (playerLayer != null) return playerKey(e, k, down);
         if (details != null) return super.dispatchKeyEvent(e);
         View focus = getCurrentFocus();
-        if (down && focus == grid && adapter.getCount() > 0) {
+        if (down && focus == grid && !adapter.items.isEmpty()) {
             int sel = grid.getSelectedItemPosition();
-            if (k == KeyEvent.KEYCODE_DPAD_RIGHT && sel % COLUMNS == 0) { categoryList.requestFocus(); return true; }
+            if (k == KeyEvent.KEYCODE_DPAD_RIGHT && sel % COLUMNS == COLUMNS - 1) { categoryList.requestFocus(); return true; }
             if (k == KeyEvent.KEYCODE_DPAD_UP && sel < COLUMNS) { (searchInput.getVisibility() == View.VISIBLE ? searchInput : filterAll).requestFocus(); return true; }
+            // Empty places at the left end of the last row are never selected.
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT && sel % COLUMNS > 0 && adapter.getItem(sel - 1) == null) return true;
+            if (k == KeyEvent.KEYCODE_DPAD_DOWN && sel + COLUMNS < adapter.getCount() && adapter.getItem(sel + COLUMNS) == null) {
+                grid.setSelection(adapter.positionOf(adapter.items.size() - 1)); return true;
+            }
         }
         if (down && focus == categoryList) {
             if (k == KeyEvent.KEYCODE_DPAD_LEFT) { focusGrid(); return true; }
@@ -785,10 +798,18 @@ final class VodDialog extends Dialog {
 
     final class MovieAdapter extends BaseAdapter {
         final List<XtreamVodData.Movie> items = new ArrayList<>();
-        public int getCount() { return items.size(); }
-        public XtreamVodData.Movie getItem(int i) { return items.get(i); }
-        public long getItemId(int i) { try { return Long.parseLong(items.get(i).id); } catch (Exception e) { return i; } }
+        /** Whole rows; each row is read from the right, so the first movie sits next to the categories. */
+        public int getCount() { return (items.size() + COLUMNS - 1) / COLUMNS * COLUMNS; }
+        public XtreamVodData.Movie getItem(int p) {
+            if (p < 0) return null;
+            int index = p / COLUMNS * COLUMNS + (COLUMNS - 1 - p % COLUMNS);
+            return index < items.size() ? items.get(index) : null;
+        }
+        int positionOf(int index) { return index / COLUMNS * COLUMNS + (COLUMNS - 1 - index % COLUMNS); }
+        public long getItemId(int p) { XtreamVodData.Movie m = getItem(p); if (m == null) return -1 - p; try { return Long.parseLong(m.id); } catch (Exception e) { return p; } }
         public boolean hasStableIds() { return true; }
+        @Override public boolean areAllItemsEnabled() { return items.size() % COLUMNS == 0; }
+        @Override public boolean isEnabled(int p) { return getItem(p) != null; }
         public View getView(int p, View recycled, ViewGroup parent) {
             FrameLayout card; ImageView poster; TextView name, badge, rating;
             if (recycled instanceof FrameLayout) {
@@ -831,6 +852,8 @@ final class VodDialog extends Dialog {
                 card.addView(frame, new FrameLayout.LayoutParams(-1, -1));
             }
             XtreamVodData.Movie m = getItem(p);
+            if (m == null) { card.setVisibility(View.INVISIBLE); card.setContentDescription(null); return card; }
+            card.setVisibility(View.VISIBLE);
             name.setText(m.name);
             badge.setText(m.dubbed ? "مدبلج" : m.subtitled ? "مترجم" : "");
             badge.setVisibility(m.dubbed || m.subtitled ? View.VISIBLE : View.GONE);

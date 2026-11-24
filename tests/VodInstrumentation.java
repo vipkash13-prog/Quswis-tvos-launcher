@@ -105,7 +105,7 @@ public final class VodInstrumentation extends Instrumentation {
                 + " homeFocus=" + host.hasWindowFocus());
     }
 
-    private int count() { return main(() -> dialog().adapter.getCount()); }
+    private int count() { return main(() -> dialog().adapter.items.size()); }
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); if (args != null && args.getString("size") != null) size = args.getString("size"); start(); }
 
@@ -134,7 +134,7 @@ public final class VodInstrumentation extends Instrumentation {
             progress("VOD_OPEN_CLASSIC_OK");
 
             // ---- Library, adult hidden, posters ----
-            check(waitFor(() -> dialog().library != null && dialog().adapter.getCount() > 0, 60), "movies did not load");
+            check(waitFor(() -> dialog().library != null && dialog().adapter.items.size() > 0, 60), "movies did not load");
             progress("VOD_MOVIES " + count());
             check(count() == 4, "4 movies expected (adult hidden), got " + count());
             for (XtreamVodData.Category c : dialog().categories.items) check(!XtreamVodData.adult(c.name), "adult category shown: " + c.name);
@@ -148,11 +148,27 @@ public final class VodInstrumentation extends Instrumentation {
             }, 30), "posters did not load");
             runOnMainSync(() -> dialog().grid.requestFocus());
             waitForIdleSync();
+            int[] firstCard = main(() -> { View v = dialog().grid.getChildAt(dialog().adapter.positionOf(0)); int[] a = new int[2]; v.getLocationOnScreen(a); return new int[]{a[0], v.getWidth()}; });
+            int[] lastCard = main(() -> { View v = dialog().grid.getChildAt(dialog().adapter.positionOf(3)); int[] a = new int[2]; v.getLocationOnScreen(a); return new int[]{a[0], v.getWidth()}; });
+            int categoriesLeft = main(() -> { int[] a = new int[2]; dialog().categoryList.getLocationOnScreen(a); return a[0]; });
+            progress("VOD_GRID_ORDER first=" + firstCard[0] + " last=" + lastCard[0] + " categories=" + categoriesLeft);
+            check(firstCard[0] > lastCard[0] && categoriesLeft - (firstCard[0] + firstCard[1]) < categoriesLeft / 10, "first movie must be at the right, next to the categories");
+            check(main(() -> dialog().grid.getSelectedItemPosition() == dialog().adapter.positionOf(0)), "the first movie must be selected");
+            key(KeyEvent.KEYCODE_DPAD_LEFT);
+            check(main(() -> dialog().adapter.getItem(dialog().grid.getSelectedItemPosition()) == dialog().adapter.items.get(1)), "LEFT must move to the next movie");
+            key(KeyEvent.KEYCODE_DPAD_LEFT); key(KeyEvent.KEYCODE_DPAD_LEFT); key(KeyEvent.KEYCODE_DPAD_LEFT);
+            check(main(() -> dialog().adapter.getItem(dialog().grid.getSelectedItemPosition()) == dialog().adapter.items.get(3)), "LEFT must stop at the last movie, never on an empty place");
+            runOnMainSync(() -> dialog().grid.setSelection(dialog().adapter.positionOf(0)));
+            key(KeyEvent.KEYCODE_DPAD_RIGHT);
+            check(main(() -> dialog().getCurrentFocus() == dialog().categoryList), "RIGHT from the first movie must reach the categories");
+            key(KeyEvent.KEYCODE_DPAD_LEFT);
+            check(main(() -> dialog().getCurrentFocus() == dialog().grid), "LEFT from the categories must return to the movies");
+            progress("VOD_GRID_ORDER_OK");
             shot("grid");
 
             // ---- Filters ----
             runOnMainSync(() -> dialog().filterDub.performClick());
-            check(count() == 1 && main(() -> dialog().adapter.getItem(0).dubbed), "dubbed filter");
+            check(count() == 1 && main(() -> dialog().adapter.items.get(0).dubbed), "dubbed filter");
             runOnMainSync(() -> dialog().filterSub.performClick());
             check(count() == 2, "subtitled filter, got " + count());
             runOnMainSync(() -> dialog().filterAll.performClick());
@@ -160,7 +176,7 @@ public final class VodInstrumentation extends Instrumentation {
             progress("VOD_FILTERS_OK");
 
             // ---- Movie with one English sound and an Arabic subtitle: original sound + Arabic subtitles ----
-            int blue = main(() -> { for (int i = 0; i < dialog().adapter.getCount(); i++) if ("101".equals(dialog().adapter.getItem(i).id)) return i; return -1; });
+            int blue = main(() -> { for (int i = 0; i < dialog().adapter.items.size(); i++) if ("101".equals(dialog().adapter.items.get(i).id)) return dialog().adapter.positionOf(i); return -1; });
             check(blue >= 0, "movie 101 listed");
             runOnMainSync(() -> { dialog().grid.requestFocus(); dialog().grid.setSelection(blue); });
             waitForIdleSync();
@@ -189,7 +205,7 @@ public final class VodInstrumentation extends Instrumentation {
             check(waitFor(() -> dialog().details == null, 5), "BACK must close the details");
 
             // ---- Movie with Arabic + English sound: Arabic sound, no subtitles; menu; seek; resume ----
-            int inception = main(() -> { for (int i = 0; i < dialog().adapter.getCount(); i++) if ("102".equals(dialog().adapter.getItem(i).id)) return i; return -1; });
+            int inception = main(() -> { for (int i = 0; i < dialog().adapter.items.size(); i++) if ("102".equals(dialog().adapter.items.get(i).id)) return dialog().adapter.positionOf(i); return -1; });
             runOnMainSync(() -> { dialog().grid.requestFocus(); dialog().grid.setSelection(inception); });
             waitForIdleSync();
             key(KeyEvent.KEYCODE_DPAD_CENTER);
@@ -257,7 +273,7 @@ public final class VodInstrumentation extends Instrumentation {
             key(KeyEvent.KEYCODE_DPAD_DOWN);
             check(main(() -> host.getCurrentFocus() == host.vodShortcut), "scenes: DPAD_DOWN from live must reach the movies lens, got " + main(() -> host.getCurrentFocus()));
             key(KeyEvent.KEYCODE_DPAD_CENTER);
-            check(waitFor(() -> dialog() != null && dialog().isShowing() && dialog().adapter.getCount() == 4, 30), "scenes: the lens must open the movies window");
+            check(waitFor(() -> dialog() != null && dialog().isShowing() && dialog().adapter.items.size() == 4, 30), "scenes: the lens must open the movies window");
             shot("grid-scenes");
             runOnMainSync(() -> dialog().tabSeries.performClick());
             check(main(() -> dialog().empty.getVisibility() == View.VISIBLE && String.valueOf(dialog().empty.getText()).contains("المرحلة الثانية")), "series tab explains phase 2");
