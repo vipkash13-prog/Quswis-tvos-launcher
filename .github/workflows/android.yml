@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "ci/pin-runner" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "ci/pin-runner", "fix/focus-stability" ]
   workflow_dispatch:
 
 permissions:
