@@ -187,6 +187,9 @@ public final class VodInstrumentation extends Instrumentation {
             check(!main(() -> dialog().player.subtitlesOn()), "no subtitles over Arabic sound by default");
             progress("VOD_ARABIC_AUDIO_DEFAULT_OK");
 
+            // Pause first so the checks measure the seek itself, not playback moving on (the 4K emulator is slow).
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> !dialog().player.playing(), 10), "OK must pause the movie");
             long before = main(() -> dialog().player.position());
             for (int i = 0; i < 4; i++) key(KeyEvent.KEYCODE_DPAD_RIGHT);
             check(waitFor(() -> dialog().player.position() >= before + 35_000, 15), "RIGHT must seek forward; before=" + before + " now=" + main(() -> dialog().player.position()));
@@ -195,6 +198,8 @@ public final class VodInstrumentation extends Instrumentation {
             check(waitFor(() -> dialog().player.position() <= ahead - 5_000, 15), "LEFT must seek back; ahead=" + ahead + " now=" + main(() -> dialog().player.position()));
             key(KeyEvent.KEYCODE_DPAD_RIGHT);
             check(waitFor(() -> dialog().progressFill.getWidth() > 0 && dialog().progressFill.getLeft() == 0, 5), "progress bar must fill from the left");
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> dialog().player.playing(), 10), "OK must resume the movie");
             progress("VOD_SEEK_OK pos=" + main(() -> dialog().player.position()) + " fill=" + main(() -> dialog().progressFill.getWidth()));
             shot("player-controls");
 
