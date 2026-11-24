@@ -4750,9 +4750,9 @@ public class MainActivity extends Activity {
             // Top row: to the right of the weather pill, or in its place when the weather pill is off.
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) quranShortcut.getLayoutParams();
             int left = weatherCard.getVisibility() == View.VISIBLE ? dockOuter + dp(WeatherView.COMPACT_W + 12) : dockOuter;
-            int top = dp(24);
-            if (lp.leftMargin != left || lp.topMargin != top) {
-                lp.leftMargin = left; lp.topMargin = top; quranShortcut.setLayoutParams(lp);
+            int quranTop = dp(24);
+            if (lp.leftMargin != left || lp.topMargin != quranTop) {
+                lp.leftMargin = left; lp.topMargin = quranTop; quranShortcut.setLayoutParams(lp);
             }
         }
     }
