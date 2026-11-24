@@ -81,6 +81,7 @@ jobs:
       continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
+        retention-days: 1
         name: Quswis-tvOS-Launcher-1.0.224
         path: dist/Quswis-tvOS-Launcher.apk
         if-no-files-found: error
@@ -237,6 +238,7 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
+        retention-days: 1
         name: VOD-movies-preview-${{ github.run_number }}
         path: |
           dist/Quswis-tvOS-Launcher.apk

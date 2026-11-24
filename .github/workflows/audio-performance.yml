@@ -161,6 +161,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 1
           name: Audio-performance-evidence-${{ github.run_attempt }}
           path: dist/*
       - name: Publish new version APK and evidence after all checks
