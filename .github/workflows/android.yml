@@ -73,6 +73,7 @@ jobs:
     - name: Upload APK artifact immediately
       uses: actions/upload-artifact@v4
       with:
+        retention-days: 1
         name: Quswis-tvOS-Launcher-1.0.224
         path: dist/Quswis-tvOS-Launcher.apk
         if-no-files-found: error
@@ -143,6 +144,7 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
+        retention-days: 1
         name: Prayer-window-Android-14-1080p-4K
         path: |
           dist/prayer-window-1080.png
@@ -153,6 +155,7 @@ jobs:
     - name: Upload APK artifact
       uses: actions/upload-artifact@v4
       with:
+        retention-days: 1
         name: Quswis-tvOS-Launcher
         path: dist/Quswis-tvOS-Launcher.apk
         if-no-files-found: error
