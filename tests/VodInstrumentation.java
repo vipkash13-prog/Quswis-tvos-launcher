@@ -85,7 +85,8 @@ public final class VodInstrumentation extends Instrumentation {
 
     /** Like the live-TV test: one remote key first so the launcher leaves touch mode, then focus the live lens. */
     private void focusLive() throws Exception {
-        key(KeyEvent.KEYCODE_DPAD_RIGHT);
+        // Only when still in touch mode: on the night-scenes dock a stray key would move the dock focus.
+        if (main(() -> host.liveShortcut.isInTouchMode())) key(KeyEvent.KEYCODE_DPAD_RIGHT);
         check(waitFor(() -> host.liveShortcut.requestFocus() && host.getCurrentFocus() == host.liveShortcut, 5),
                 "live lens could not take focus: focus=" + main(() -> host.getCurrentFocus()) + " touch=" + main(() -> host.liveShortcut.isInTouchMode()));
     }
