@@ -111,8 +111,10 @@ public final class VodInstrumentation extends Instrumentation {
             checkLens("classic");
             shot("home-classic");
             focusLive();
+            String beforeDown = main(() -> "before=" + host.getCurrentFocus() + " info=" + host.classicInfoViews().size() + " liveIn=" + host.classicInfoViews().contains(host.liveShortcut)
+                    + " vodIn=" + host.classicInfoViews().contains(host.vodShortcut) + " scenes=" + Scenes.isScenesLook(host) + " folder=" + host.folderMode + " resumed=" + host.resumed);
             key(KeyEvent.KEYCODE_DPAD_DOWN);
-            check(main(() -> host.getCurrentFocus() == host.vodShortcut), "classic: DPAD_DOWN from live must reach the movies lens, got " + main(() -> host.getCurrentFocus()));
+            check(main(() -> host.getCurrentFocus() == host.vodShortcut), "classic: DPAD_DOWN from live must reach the movies lens, got " + main(() -> host.getCurrentFocus()) + " " + beforeDown);
             key(KeyEvent.KEYCODE_DPAD_CENTER);
             check(waitFor(() -> dialog() != null && dialog().isShowing(), 10), "classic: OK on the lens must open the movies window");
             progress("VOD_OPEN_CLASSIC_OK");
