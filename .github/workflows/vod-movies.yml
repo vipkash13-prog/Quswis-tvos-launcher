@@ -198,20 +198,24 @@ jobs:
           adb shell am force-stop com.techgenius.tvoslauncher
           adb shell wm size 3840x2160
           adb shell wm density 320
+          adb logcat -c
           timeout 150 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.PrayerWindowInstrumentation | tee /tmp/quswis-ui/result-4k.txt
-          grep -q PRAYER_UI_OK /tmp/quswis-ui/result-4k.txt
+          adb logcat -d -v brief -t 6000 > dist/prayer-logcat-4k.txt
+          grep -q PRAYER_UI_OK /tmp/quswis-ui/result-4k.txt || touch /tmp/prayer-4k-failed
           adb shell am force-stop com.techgenius.tvoslauncher
           adb logcat -c
           timeout 600 adb shell am instrument -w -r -e size 4k com.techgenius.tvoslauncher.vodtest/com.techgenius.tvoslauncher.VodInstrumentation | tee /tmp/vod-4k.txt
           adb logcat -d -v brief -t 6000 > dist/vod-logcat-4k.txt
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/. dist/shots/ || true
           grep -q VOD_UI_OK /tmp/vod-4k.txt
+          test ! -e /tmp/prayer-4k-failed
 
     - name: Show test evidence
       if: always()
       run: |
-        grep -hE "VOD_|PRAYER_UI|FAILED" /tmp/vod-1080.txt /tmp/vod-4k.txt /tmp/quswis-ui/result.txt 2>/dev/null | head -80 || true
+        grep -hE "VOD_|PRAYER_UI|FAILED" /tmp/vod-1080.txt /tmp/vod-4k.txt /tmp/quswis-ui/result.txt /tmp/quswis-ui/result-4k.txt 2>/dev/null | head -80 || true
         grep -h -A30 "FATAL EXCEPTION" dist/vod-logcat-*.txt 2>/dev/null | head -80 || true
+        echo "--- prayer window at 4K:"; grep -h -A40 "FATAL EXCEPTION" dist/prayer-logcat-4k.txt 2>/dev/null | head -60 || true
         echo "--- requests to the local server:"; head -60 /tmp/vod-requests.log || true
         ls -la dist/shots 2>/dev/null | head -40 || true
 
