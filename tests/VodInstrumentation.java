@@ -190,6 +190,9 @@ public final class VodInstrumentation extends Instrumentation {
                     && dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_TEXT).get(0).selected, 20), "Arabic subtitles must be on for a file without Arabic sound");
             check(waitFor(() -> dialog().subtitle != null && dialog().subtitle.getText().toString().contains("مرحبا"), 20), "Arabic subtitle text did not show");
             progress("VOD_ARABIC_SUBTITLES_OK audio=" + main(() -> dialog().player.selectedAudio()));
+            // Pause: the emulator has no sound card, so playback can run faster than real time and reach the end on the slow 4K run.
+            key(KeyEvent.KEYCODE_DPAD_CENTER);
+            check(waitFor(() -> !dialog().player.playing(), 10), "OK must pause the movie");
             shot("player-subtitles");
             key(KeyEvent.KEYCODE_DPAD_DOWN);
             check(waitFor(() -> dialog().tracksPanel != null, 15), "sound/subtitle menu did not open; focus=" + focus() + " player=" + main(() -> dialog().playerLayer != null));
