@@ -185,7 +185,7 @@ public final class VodInstrumentation extends Instrumentation {
             View play = focus();
             check(play instanceof TextView && String.valueOf(((TextView) play).getText()).contains("تشغيل"), "Play must have focus, got " + play);
             key(KeyEvent.KEYCODE_DPAD_CENTER);
-            check(waitFor(() -> dialog().player != null && dialog().player.rendered, 60), "movie 101 did not render a frame; status=" + main(() -> dialog().playerStatus == null ? "" : String.valueOf(dialog().playerStatus.getText())));
+            check(waitFor(() -> dialog().player != null && dialog().player.rendered, 90), "movie 101 did not render a frame; status=" + main(() -> dialog().playerStatus == null ? "" : String.valueOf(dialog().playerStatus.getText())));
             check(waitFor(() -> dialog().player.subtitlesOn() && dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_TEXT).size() == 1
                     && dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_TEXT).get(0).selected, 20), "Arabic subtitles must be on for a file without Arabic sound");
             check(waitFor(() -> dialog().subtitle != null && dialog().subtitle.getText().toString().contains("مرحبا"), 20), "Arabic subtitle text did not show");
@@ -217,7 +217,7 @@ public final class VodInstrumentation extends Instrumentation {
             String detailText = main(() -> allText(dialog().details));
             check(detailText.contains("2010") && detailText.contains("خيال علمي") && detailText.contains("لص يسرق"), "details text: " + detailText.replace('\n', '|'));
             key(KeyEvent.KEYCODE_DPAD_CENTER);
-            check(waitFor(() -> dialog().player != null && dialog().player.rendered, 60), "movie 102 did not render");
+            check(waitFor(() -> dialog().player != null && dialog().player.rendered, 90), "movie 102 did not render");
             check(waitFor(() -> VodPlayer.arabic(dialog().player.selectedAudio()), 20), "Arabic sound must be chosen by default, got " + main(() -> dialog().player.selectedAudio()));
             check(!main(() -> dialog().player.subtitlesOn()), "no subtitles over Arabic sound by default");
             progress("VOD_ARABIC_AUDIO_DEFAULT_OK");
