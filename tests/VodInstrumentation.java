@@ -105,6 +105,55 @@ public final class VodInstrumentation extends Instrumentation {
                 + " homeFocus=" + host.hasWindowFocus());
     }
 
+    /** On-screen box of a view: left, top, right, bottom. */
+    private int[] box(View v) {
+        return main(() -> { int[] p = new int[2]; v.getLocationOnScreen(p); return new int[]{p[0], p[1], p[0] + v.getWidth(), p[1] + v.getHeight()}; });
+    }
+
+    /**
+     * Every lens that is switched on is shown, one column, in order, with no empty place between two lenses,
+     * fully on screen and never over the app strip (its measured top and its first app tile).
+     */
+    private void checkColumn(String look, boolean vodOn) throws Exception {
+        boolean scenes = Scenes.LOOK_SCENES.equals(look);
+        java.util.List<View> expected = new java.util.ArrayList<>();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        if (!scenes) { expected.add(host.weatherCard); names.add("weather"); }
+        expected.add(host.prayerCard); names.add("prayer");
+        expected.add(host.footballShortcut); names.add("matches");
+        expected.add(host.newsShortcut); names.add("news");
+        expected.add(host.liveShortcut); names.add("live");
+        if (vodOn) { expected.add(host.vodShortcut); names.add("movies"); }
+        check(waitFor(() -> { for (View v : expected) if (v == null || !v.isShown()) return false; return !vodOn || host.vodShortcut.isShown(); }, 15),
+                look + ": a switched-on lens is not shown: " + main(() -> { StringBuilder b = new StringBuilder(); for (int i = 0; i < expected.size(); i++) b.append(names.get(i)).append('=').append(expected.get(i) != null && expected.get(i).isShown()).append(' '); return b.toString(); }));
+        if (!vodOn) check(waitFor(() -> host.vodShortcut.getVisibility() != View.VISIBLE, 10), look + ": movies lens must disappear when switched off");
+        SystemClock.sleep(800);
+        waitForIdleSync();
+        int stripTop = main(() -> host.appStripTop());
+        int firstTile = main(() -> {
+            View t = scenes ? (host.sceneHome.dockTiles.isEmpty() ? null : host.sceneHome.dockTiles.get(0)) : (host.tiles.isEmpty() ? null : host.tiles.get(0));
+            if (t == null) return Integer.MAX_VALUE;
+            int[] p = new int[2]; t.getLocationOnScreen(p); return p[1];
+        });
+        int screenH = main(() -> host.getWindow().getDecorView().getHeight());
+        int pill = main(() -> host.dp(WeatherView.COMPACT_H));
+        StringBuilder where = new StringBuilder();
+        int[] prev = null;
+        for (int i = 0; i < expected.size(); i++) {
+            int[] b = box(expected.get(i));
+            where.append(names.get(i)).append(java.util.Arrays.toString(b)).append(' ');
+            check(b[1] >= 0 && b[3] <= screenH, look + ": " + names.get(i) + " must be fully on screen " + where);
+            check(b[3] <= stripTop && b[3] <= firstTile, look + ": " + names.get(i) + " must be above the app strip (strip=" + stripTop + " tile=" + firstTile + ") " + where);
+            if (prev != null) {
+                check(b[0] == prev[0], look + ": " + names.get(i) + " must be in the same column " + where);
+                check(b[1] >= prev[3], look + ": " + names.get(i) + " overlaps the lens above " + where);
+                check(b[1] - prev[3] < pill, look + ": empty place above " + names.get(i) + " " + where);
+            }
+            prev = b;
+        }
+        progress("VOD_COLUMN " + look + (vodOn ? "" : " movies-off") + " strip=" + stripTop + " tile=" + firstTile + " " + where);
+    }
+
     private int count() { return main(() -> dialog().adapter.items.size()); }
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); if (args != null && args.getString("size") != null) size = args.getString("size"); start(); }
@@ -116,12 +165,24 @@ public final class VodInstrumentation extends Instrumentation {
             ctx.getSharedPreferences("setup", 0).edit().putBoolean("setup_done", true).commit();
             Profiles.homePrefs(ctx).edit().putBoolean("asked_default_home", true).commit();
             ctx.getSharedPreferences("livestream", 0).edit().putBoolean("enabled", true).commit();
+            // All lenses on together, as on the viewer's TV: prayer, matches, news, live and movies (and weather in classic).
+            PrayerTimes.setEnabled(ctx, true);
+            FootballScores.setEnabled(ctx, true);
+            WorldNews.setEnabled(ctx, true);
+            XtreamVodSource.setEnabled(ctx, true);
+            Weather.prefs(ctx).edit().remove("enabled").commit();
             ctx.getSharedPreferences("vod_progress", 0).edit().clear().commit();
             new File(ctx.getFilesDir(), "vod/movies.json").delete();
             XtreamAccount.save(ctx, "http://127.0.0.1:8099", "test", "secret");
 
             // ---- Classic look ----
+            // Movies switched off in Settings: the lens is gone and the others close up.
+            XtreamVodSource.setEnabled(ctx, false);
             host = launch(Scenes.LOOK_CLASSIC);
+            checkColumn(Scenes.LOOK_CLASSIC, false);
+            XtreamVodSource.setEnabled(ctx, true);
+            host = launch(Scenes.LOOK_CLASSIC);
+            checkColumn(Scenes.LOOK_CLASSIC, true);
             checkLens("classic");
             shot("home-classic");
             focusLive();
@@ -272,7 +333,12 @@ public final class VodInstrumentation extends Instrumentation {
             progress("VOD_CLASSIC_OK");
 
             // ---- Night-scenes look ----
+            XtreamVodSource.setEnabled(ctx, false);
             host = launch(Scenes.LOOK_SCENES);
+            checkColumn(Scenes.LOOK_SCENES, false);
+            XtreamVodSource.setEnabled(ctx, true);
+            host = launch(Scenes.LOOK_SCENES);
+            checkColumn(Scenes.LOOK_SCENES, true);
             checkLens("scenes");
             shot("home-scenes");
             focusLive();

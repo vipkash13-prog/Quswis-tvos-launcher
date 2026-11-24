@@ -208,8 +208,9 @@ public class MainActivity extends Activity {
         int v = shouldShowInfoPills() ? View.VISIBLE : View.GONE;
         if (newsShortcut != null) newsShortcut.setVisibility(WorldNews.enabled(this) ? v : View.GONE);
         if (liveShortcut != null) liveShortcut.setVisibility(LiveStream.enabled(this) ? v : View.GONE);
-        if (vodShortcut != null) vodShortcut.setVisibility(LiveStream.enabled(this) ? v : View.GONE);
+        if (vodShortcut != null) vodShortcut.setVisibility(XtreamVodSource.enabled(this) ? v : View.GONE);
         if (quranShortcut != null) quranShortcut.setVisibility(View.GONE);
+        layoutInfoShortcuts();
     }
 
     View footballShortcut, newsShortcut, liveShortcut, vodShortcut, quranShortcut;
@@ -959,6 +960,9 @@ public class MainActivity extends Activity {
         liveShortcut = makeInfoPill(4, "البث المباشر", "📡", this::openLiveBroadcast);
         // Movies and series from the same Xtream account: one more lens of the same kind, directly under live.
         vodShortcut = makeInfoPill(5, "أفلام ومسلسلات", "🎬", this::openVod);
+        // Keep the column above the app strip whenever the strip itself moves or is measured.
+        // It only changes layout params when a position really changes, so this settles after one pass.
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> root.post(this::layoutInfoShortcuts));
         // Quran radio: top row, directly to the right of the weather pill.
         // Quran and radio are available inside Islamic Services, not as an extra Home lens.
         quranShortcut = null;
@@ -4702,18 +4706,45 @@ public class MainActivity extends Activity {
         }
     };
 
+    /**
+     * The left column of lenses. Shown lenses follow each other with no empty places between them, starting where
+     * the first shown one always started. When they would reach the app strip, the gaps narrow, then the column
+     * starts higher, then the lenses (not the weather pill) get shorter, so none is ever hidden under the strip.
+     */
     void layoutInfoShortcuts() {
         if (weatherCard == null || prayerCard == null || footballShortcut == null) return;
         View[] views = {weatherCard, prayerCard, footballShortcut, newsShortcut, liveShortcut, vodShortcut};
+        List<View> shown = new ArrayList<>();
+        int firstSlot = -1;
         for (int i = 0; i < views.length; i++) {
-            if (views[i] == null) continue;
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) views[i].getLayoutParams();
-            // Exact original weather / prayer / football shortcut positions.
-            int top = dp(24 + i * (WeatherView.COMPACT_H + 12));
-            int gravity = Gravity.TOP | Gravity.START;
-            if (lp.leftMargin != dockOuter || lp.topMargin != top || lp.gravity != gravity) {
-                lp.leftMargin = dockOuter; lp.topMargin = top; lp.gravity = gravity; views[i].setLayoutParams(lp);
+            if (views[i] == null || views[i].getVisibility() != View.VISIBLE) continue;
+            if (firstSlot < 0) firstSlot = i;
+            shown.add(views[i]);
+        }
+        int pill = dp(WeatherView.COMPACT_H), gapNormal = dp(12);
+        int top = dp(24) + Math.max(0, firstSlot) * (pill + gapNormal);
+        int n = shown.size(), gap = gapNormal, height = pill;
+        int limit = appStripTop() - dp(12);
+        if (n > 1 && top + n * pill + (n - 1) * gap > limit) {
+            gap = Math.max(dp(6), (limit - top - n * pill) / (n - 1));
+            int need = n * pill + (n - 1) * gap;
+            if (top + need > limit) top = Math.max(dp(12), limit - need);
+            if (top + need > limit) {
+                boolean weatherFirst = shown.get(0) == weatherCard;
+                int others = weatherFirst ? n - 1 : n;
+                int room = limit - top - (n - 1) * gap - (weatherFirst ? pill : 0);
+                if (others > 0) height = Math.max(dp(30), room / others);
             }
+        }
+        int y = top;
+        int gravity = Gravity.TOP | Gravity.START;
+        for (View v : shown) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+            int h = v == weatherCard ? lp.height : height;
+            if (lp.leftMargin != dockOuter || lp.topMargin != y || lp.gravity != gravity || lp.height != h) {
+                lp.leftMargin = dockOuter; lp.topMargin = y; lp.gravity = gravity; lp.height = h; v.setLayoutParams(lp);
+            }
+            y += (v == weatherCard ? pill : height) + gap;
         }
         if (quranShortcut != null) {
             // Top row: to the right of the weather pill, or in its place when the weather pill is off.
@@ -4724,6 +4755,21 @@ public class MainActivity extends Activity {
                 lp.leftMargin = left; lp.topMargin = top; quranShortcut.setLayoutParams(lp);
             }
         }
+    }
+
+    /** Top of the app strip on screen: the classic dock row, or the night-scenes dock. */
+    int appStripTop() {
+        if (Scenes.isScenesLook(this) && sceneHome != null && sceneHome.dockContainer != null) {
+            View dock = sceneHome.dockBox != null ? sceneHome.dockBox : sceneHome.dockContainer;
+            if (dock.isLaidOut() && dock.getHeight() > 0 && root != null) {
+                int[] d = new int[2], r = new int[2];
+                dock.getLocationOnScreen(d);
+                root.getLocationOnScreen(r);
+                return d[1] - r[1];
+            }
+            return screenH - dp(120);
+        }
+        return shelfH;
     }
 
     List<View> classicInfoViews() {

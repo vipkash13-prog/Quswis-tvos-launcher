@@ -59,6 +59,7 @@ public class SettingsActivity extends Activity {
             FOOTBALL = "المباريات",
             NEWS = "الأخبار العالمية",
             LIVE = "البث المباشر",
+            VOD = "أفلام ومسلسلات",
             QURAN = "إذاعة القرآن",
             LOOK_SCENES = "Look and scenes",
             APPS = "Apps",
@@ -83,6 +84,7 @@ public class SettingsActivity extends Activity {
         {FOOTBALL, "trophy"},
         {NEWS, "globe"},
         {LIVE, "antenna"},
+        {VOD, "present"},
         {QURAN, "audio"},
         {APPS, "apps"},
         {PROFILES, "person"},
@@ -136,7 +138,7 @@ public class SettingsActivity extends Activity {
                 currentSection = FOOTBALL;
             } else if (PRAYER.equals(pg)) {
                 currentSection = PRAYER;
-            } else if (NEWS.equals(pg) || LIVE.equals(pg) || QURAN.equals(pg)) {
+            } else if (NEWS.equals(pg) || LIVE.equals(pg) || VOD.equals(pg) || QURAN.equals(pg)) {
                 currentSection = pg;
             } else if (LOCATION.equals(pg) || WEATHER.equals(pg)) {
                 currentSection = WEATHER;
@@ -167,6 +169,7 @@ public class SettingsActivity extends Activity {
             case FOOTBALL: return "المباريات";
             case NEWS: return "الأخبار العالمية";
             case LIVE: return "البث المباشر";
+            case VOD: return "أفلام ومسلسلات";
             case QURAN: return "إذاعة القرآن";
             case APPS: return tr("Apps", "Uygulamalar");
             case PROFILES: return tr("People", "Kişiler");
@@ -622,6 +625,9 @@ public class SettingsActivity extends Activity {
                 case LIVE:
                     pageLive();
                     break;
+                case VOD:
+                    pageVod();
+                    break;
                 case QURAN:
                     pageQuran();
                     break;
@@ -895,6 +901,14 @@ public class SettingsActivity extends Activity {
                 },
                 this::chooseLiveApp);
         infoNote("يفتح الزر تطبيق البث المباشر المختار، وهو TiviMate افتراضياً (الحزمة ar.tvplayer.tv). يمكنك اختيار أي تطبيق مثبت آخر.");
+    }
+
+    void pageVod() {
+        section("أفلام ومسلسلات");
+        row("إظهار أفلام ومسلسلات على الشاشة الرئيسية",
+                () -> XtreamVodSource.enabled(this) ? "مفعّل" : "متوقف",
+                () -> { XtreamVodSource.setEnabled(this, !XtreamVodSource.enabled(this)); rebuildMainRows(); });
+        infoNote("يفتح الزر الأفلام والمسلسلات من حساب الاشتراك نفسه المحفوظ في إعدادات البث المباشر.");
     }
 
     void pageQuran() {

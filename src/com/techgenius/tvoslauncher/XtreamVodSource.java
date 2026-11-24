@@ -20,6 +20,15 @@ final class XtreamVodSource {
     private XtreamVodSource() {}
     static final long REFRESH_MS = 12L * 3600_000L;
 
+    /** The "أفلام ومسلسلات" lens on Home: on unless the viewer turns it off in Settings. */
+    static boolean enabled(Context c) {
+        return c.getApplicationContext().getSharedPreferences("vod", Context.MODE_PRIVATE).getBoolean("enabled", true);
+    }
+
+    static void setEnabled(Context c, boolean on) {
+        c.getApplicationContext().getSharedPreferences("vod", Context.MODE_PRIVATE).edit().putBoolean("enabled", on).apply();
+    }
+
     static final class Library {
         final List<XtreamVodData.Category> categories = new ArrayList<>();
         final List<XtreamVodData.Movie> movies = new ArrayList<>();
