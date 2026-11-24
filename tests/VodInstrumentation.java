@@ -83,6 +83,13 @@ public final class VodInstrumentation extends Instrumentation {
         check(vod[1] + vod[3] < screenH, look + ": lens must be fully on screen");
     }
 
+    /** Like the live-TV test: one remote key first so the launcher leaves touch mode, then focus the live lens. */
+    private void focusLive() throws Exception {
+        key(KeyEvent.KEYCODE_DPAD_RIGHT);
+        check(waitFor(() -> host.liveShortcut.requestFocus() && host.getCurrentFocus() == host.liveShortcut, 5),
+                "live lens could not take focus: focus=" + main(() -> host.getCurrentFocus()) + " touch=" + main(() -> host.liveShortcut.isInTouchMode()));
+    }
+
     private int count() { return main(() -> dialog().adapter.getCount()); }
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); if (args != null && args.getString("size") != null) size = args.getString("size"); start(); }
@@ -102,7 +109,7 @@ public final class VodInstrumentation extends Instrumentation {
             host = launch(Scenes.LOOK_CLASSIC);
             checkLens("classic");
             shot("home-classic");
-            runOnMainSync(() -> host.liveShortcut.requestFocus());
+            focusLive();
             key(KeyEvent.KEYCODE_DPAD_DOWN);
             check(main(() -> host.getCurrentFocus() == host.vodShortcut), "classic: DPAD_DOWN from live must reach the movies lens, got " + main(() -> host.getCurrentFocus()));
             key(KeyEvent.KEYCODE_DPAD_CENTER);
@@ -224,7 +231,7 @@ public final class VodInstrumentation extends Instrumentation {
             host = launch(Scenes.LOOK_SCENES);
             checkLens("scenes");
             shot("home-scenes");
-            runOnMainSync(() -> host.liveShortcut.requestFocus());
+            focusLive();
             key(KeyEvent.KEYCODE_DPAD_DOWN);
             check(main(() -> host.getCurrentFocus() == host.vodShortcut), "scenes: DPAD_DOWN from live must reach the movies lens, got " + main(() -> host.getCurrentFocus()));
             key(KeyEvent.KEYCODE_DPAD_CENTER);
