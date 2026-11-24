@@ -218,6 +218,8 @@ jobs:
       run: |
         grep -hE "VOD_|PRAYER_UI|FAILED" /tmp/vod-1080.txt /tmp/vod-4k.txt /tmp/quswis-ui/result.txt /tmp/quswis-ui/result-4k.txt 2>/dev/null | head -80 || true
         grep -h -A30 "FATAL EXCEPTION" dist/vod-logcat-*.txt 2>/dev/null | head -80 || true
+        grep -h -A12 "ANR in" dist/vod-logcat-*.txt 2>/dev/null | head -40 || true
+        grep -h "VodTest\|Quswis-VOD" dist/vod-logcat-4k.txt 2>/dev/null | tail -30 || true
         for f in dist/prayer-logcat-1080.txt dist/prayer-logcat-4k.txt; do echo "--- crash in $f:"; grep -h -A40 -E "FATAL EXCEPTION|Fatal signal" "$f" 2>/dev/null | head -70 || true; done
         echo "--- requests to the local server:"; head -60 /tmp/vod-requests.log || true
         ls -la dist/shots 2>/dev/null | head -40 || true

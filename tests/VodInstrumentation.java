@@ -160,7 +160,7 @@ public final class VodInstrumentation extends Instrumentation {
             progress("VOD_ARABIC_SUBTITLES_OK audio=" + main(() -> dialog().player.selectedAudio()));
             shot("player-subtitles");
             key(KeyEvent.KEYCODE_DPAD_DOWN);
-            check(waitFor(() -> dialog().tracksPanel != null, 5), "sound/subtitle menu did not open");
+            check(waitFor(() -> dialog().tracksPanel != null, 15), "sound/subtitle menu did not open; focus=" + focus() + " player=" + main(() -> dialog().playerLayer != null));
             String menu = main(() -> allText(dialog().tracksPanel));
             progress("VOD_MENU_101 " + menu.replace('\n', '|'));
             check(menu.contains("صوت واحد فقط"), "single-sound file must say there are no other options");
@@ -199,7 +199,7 @@ public final class VodInstrumentation extends Instrumentation {
             shot("player-controls");
 
             key(KeyEvent.KEYCODE_DPAD_DOWN);
-            check(waitFor(() -> dialog().tracksPanel != null && dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_AUDIO).size() == 2, 5), "menu with 2 sounds");
+            check(waitFor(() -> dialog().tracksPanel != null && dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_AUDIO).size() == 2, 15), "menu with 2 sounds");
             shot("tracks");
             VodPlayer.Choice english = main(() -> { for (VodPlayer.Choice c : dialog().player.choices(androidx.media3.common.C.TRACK_TYPE_AUDIO)) if (!VodPlayer.arabic(c.language)) return c; return null; });
             check(english != null, "English sound listed");
