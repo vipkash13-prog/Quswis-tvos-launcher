@@ -13,7 +13,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Same machine and emulator as main (see android.yml): ubuntu-24.04 with emulator 37.2.13.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     steps:
@@ -180,6 +181,7 @@ jobs:
         target: google_apis
         profile: tv_1080p
         disable-animations: true
+        emulator-build: 16740729
         emulator-options: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -camera-back none -camera-front none
         script: |
           adb shell wm size 1920x1080
