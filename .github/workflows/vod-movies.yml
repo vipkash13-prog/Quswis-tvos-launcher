@@ -147,15 +147,15 @@ jobs:
         mkdir -p /tmp/movies/posters
         python3 - <<'SRT'
         lines = []
-        for n in range(36):
+        for n in range(60):
             s, e = n * 5, n * 5 + 5
             lines.append(f"{n+1}\n00:{s//60:02d}:{s%60:02d},000 --> 00:{e//60:02d}:{e%60:02d},000\nمرحبا بكم - السطر {n+1}\n")
         open('/tmp/movies/ar.srt', 'w', encoding='utf-8').write("\n".join(lines))
         SRT
-        ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=15 -f lavfi -i sine=frequency=440 -i /tmp/movies/ar.srt -t 180 \
+        ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=15 -f lavfi -i sine=frequency=440 -i /tmp/movies/ar.srt -t 300 \
           -map 0:v -map 1:a -map 2:s -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -c:s mov_text \
           -metadata:s:a:0 language=eng -metadata:s:s:0 language=ara -movflags +faststart /tmp/movies/single-audio-arabic-subs.mp4
-        ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=15 -f lavfi -i sine=frequency=440 -f lavfi -i sine=frequency=880 -i /tmp/movies/ar.srt -t 180 \
+        ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=15 -f lavfi -i sine=frequency=440 -f lavfi -i sine=frequency=880 -i /tmp/movies/ar.srt -t 300 \
           -map 0:v -map 1:a -map 2:a -map 3:s -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -c:s srt \
           -metadata:s:a:0 language=eng -metadata:s:a:1 language=ara -metadata:s:s:0 language=ara /tmp/movies/arabic-and-english.mkv
         for p in 101:0x7a2e2e 102:0x1e5fb3 108:0x2e7a3d poster.jpg:0x1e5fb3; do
