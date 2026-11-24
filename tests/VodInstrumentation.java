@@ -214,7 +214,10 @@ public final class VodInstrumentation extends Instrumentation {
             key(KeyEvent.KEYCODE_BACK);
             key(KeyEvent.KEYCODE_BACK);
             check(waitFor(() -> host.vodDialog == null, 10), "BACK must close the movies window");
-            check(waitFor(() -> host.getCurrentFocus() == host.vodShortcut, 10), "focus must return to the movies lens");
+            boolean back = waitFor(() -> host.getCurrentFocus() == host.vodShortcut, 10);
+            check(back, "focus must return to the movies lens: " + main(() -> "focus=" + host.getCurrentFocus() + " alpha=" + host.vodShortcut.getAlpha()
+                    + " visible=" + host.visibleClassicFocus(host.vodShortcut) + " shown=" + host.vodShortcut.isShown() + " window=" + host.hasWindowFocus()
+                    + " resumed=" + host.resumed + " touch=" + host.vodShortcut.isInTouchMode() + " focusable=" + host.vodShortcut.isFocusable()));
             progress("VOD_CLASSIC_OK");
 
             // ---- Night-scenes look ----
