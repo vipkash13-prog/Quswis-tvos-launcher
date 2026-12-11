@@ -46,6 +46,8 @@ final class MatchChannels {
 
     /** The subscription read so far: its sections ({id, name}), the sections already read, the broadcasters' channels. */
     private static volatile String accountKey = "";
+    /** Changes whenever what was read is dropped: a late answer for an earlier account is never kept. */
+    private static volatile int generation;
     private static volatile long accountAt;
     private static volatile List<String[]> sections;
     private static final Set<String> DONE = ConcurrentHashMap.newKeySet();
@@ -172,6 +174,7 @@ final class MatchChannels {
         XtreamAccount.Credentials account = XtreamAccount.load(app);
         if (account == null) return false;
         fresh(account);
+        int gen = generation;
         long now = now();
         // the broadcasters' guides: read once (again after 3 hours); a match's again when it reaches half an hour before and its kickoff
         Set<String> fams = new LinkedHashSet<>(), again = new LinkedHashSet<>(), checkNow = new HashSet<>();
@@ -201,6 +204,7 @@ final class MatchChannels {
             out.put(m.key, MatchCarriers.options(m, all, GUIDES, now, checkNow.contains(m.key) ? probe : null));
         }
         MatchCarriers.spread(list, out, all, GUIDES, now);
+        if (gen != generation) return false;   // (another account meanwhile: this is out of date)
         boolean changed = false;
         for (MatchCarriers.Match m : list) {
             MatchCarriers.Options o = out.get(m.key), old = OPTIONS.get(m.key);
@@ -225,6 +229,7 @@ final class MatchChannels {
         String who = a.server + "|" + a.username;
         if (who.equals(accountKey) && System.currentTimeMillis() - accountAt < 6 * 3600_000L) return;
         if (!who.equals(accountKey)) { OPTIONS.clear(); STAGE.clear(); PRESSED.clear(); }
+        generation++;
         sections = null; DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear();
         accountKey = who; accountAt = System.currentTimeMillis();
     }
@@ -257,6 +262,7 @@ final class MatchChannels {
     private static List<String[]> sections(XtreamAccount.Credentials a, long deadline) throws Exception {
         List<String[]> known = sections;
         if (known != null) return known;
+        int gen = generation;
         List<String[]> out = new ArrayList<>();
         HttpURLConnection c = open(api(a, "get_live_categories"), deadline);
         try (JsonReader r = new JsonReader(new InputStreamReader(new BufferedInputStream(c.getInputStream()), "UTF-8"))) {
@@ -274,7 +280,7 @@ final class MatchChannels {
             }
             r.endArray();
         } finally { c.disconnect(); }
-        sections = out;
+        if (gen == generation) sections = out;
         return out;
     }
 
@@ -313,6 +319,7 @@ final class MatchChannels {
     }
 
     private static void readSections(XtreamAccount.Credentials a, List<String[]> batch, Set<String> keepAll, long deadline) {
+        int gen = generation;
         ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, batch.size()));
         try {
             List<Future<List<MatchCarriers.Ch>>> jobs = new ArrayList<>();
@@ -320,7 +327,7 @@ final class MatchChannels {
             for (int i = 0; i < jobs.size(); i++) {
                 long left = deadline - System.currentTimeMillis();
                 if (left <= 0) break;
-                try { merge(jobs.get(i).get(left, TimeUnit.MILLISECONDS)); DONE.add(batch.get(i)[0]); }
+                try { List<MatchCarriers.Ch> got = jobs.get(i).get(left, TimeUnit.MILLISECONDS); if (gen != generation) return; merge(got); DONE.add(batch.get(i)[0]); }
                 catch (Throwable e) { Log.w(TAG, "section " + batch.get(i)[1] + ": " + e); }
             }
         } finally { pool.shutdownNow(); }
@@ -402,13 +409,14 @@ final class MatchChannels {
         }
         if (need.isEmpty()) return 0;
         int[] read = {0};
+        int gen = generation;
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, need.size()));
         try {
             List<Future<?>> jobs = new ArrayList<>();
             for (MatchCarriers.Ch ch : need) jobs.add(pool.submit(() -> {
                 try {
                     List<MatchCarriers.Prog> ps = readGuide(a, ch.id, deadline);
-                    GUIDES.put(ch.id, ps); GUIDE_AT.put(ch.id, System.currentTimeMillis());
+                    synchronized (MatchChannels.class) { if (gen != generation) return; GUIDES.put(ch.id, ps); GUIDE_AT.put(ch.id, System.currentTimeMillis()); }
                     synchronized (read) { read[0]++; }
                 } catch (Throwable ignored) { }
             }));
@@ -605,7 +613,7 @@ final class MatchChannels {
 
     /** For the tests: forget everything read. */
     static void resetForTest() {
-        synchronized (MatchChannels.class) { accountKey = ""; accountAt = 0; sections = null; }
+        synchronized (MatchChannels.class) { generation++; accountKey = ""; accountAt = 0; sections = null; }
         DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear(); OPTIONS.clear(); STAGE.clear(); PRESSED.clear();
         lastRun = 0; running = false; lastPressMillis = -1; lastPressNote = "";
     }
