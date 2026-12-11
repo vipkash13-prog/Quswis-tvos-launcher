@@ -312,8 +312,108 @@ final class XtreamLiveCatalog {
 
     /** Reads one series' seasons and episodes (get_series_info). Seasons without episodes are left out. */
     static List<Season> seasons(Context context, String seriesId, String seriesName, String seriesCover) throws Exception {
+        return seriesInfo(context, seriesId, seriesName, seriesCover).seasons;
+    }
+
+    /** What the subscription says about one film or series, for the info card. Empty fields stay empty. */
+    static final class Info {
+        String title = "", year = "", rating = "", duration = "", genre = "", plot = "", poster = "";
+        boolean adult;
+        List<Season> seasons;
+    }
+
+    private static final java.util.Map<String, Info> INFO = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<String, Info>(64, .75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Info> eldest) { return size() > 300; }
+            });
+
+    /** Already-fetched details for a row (its id), so nothing is asked for twice. */
+    static Info cachedInfo(String rowId) { return INFO.get(rowId); }
+
+    /** Details of one film (get_vod_info), asked for only when the viewer stops on it. */
+    static Info movieInfo(Context context, String vodId) throws Exception {
+        Info hit = INFO.get(MOVIE_PREFIX + vodId);
+        if (hit != null) return hit;
         XtreamAccount.Credentials account = XtreamAccount.load(context);
-        if (account == null) return new ArrayList<>();
+        Info info = new Info();
+        if (account == null) return info;
+        HttpURLConnection connection = open(account, "get_vod_info&vod_id=" + enc(vodId));
+        try (InputStream in = new BufferedInputStream(connection.getInputStream(), 32768);
+             JsonReader reader = new JsonReader(new InputStreamReader(in, "UTF-8"))) {
+            reader.setLenient(true);
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); }
+            else {
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    String key = reader.nextName();
+                    if (key.equals("info") && reader.peek() == JsonToken.BEGIN_OBJECT) readInfo(reader, info);
+                    else reader.skipValue();
+                }
+                reader.endObject();
+            }
+        } catch (java.net.SocketTimeoutException e) {
+            throw new Failure("سيرفر الاشتراك لم يرسل معلومات الفيلم في الوقت المحدد.", e);
+        } catch (IllegalStateException | IOException e) {
+            throw new Failure("وصل رد غير مفهوم من سيرفر الاشتراك بدل معلومات الفيلم.", e);
+        } finally {
+            connection.disconnect();
+        }
+        INFO.put(MOVIE_PREFIX + vodId, info);
+        return info;
+    }
+
+    private static String clean(String text) { return text == null ? "" : text.replaceAll("\\s+", " ").trim(); }
+
+    /** Reads the "info" object; only real values are kept, "0" ratings and missing fields stay empty. */
+    private static void readInfo(JsonReader reader, Info info) throws IOException {
+        String name = "", original = "", big = "", image = "", cover = "", release = "", year = "", rating = "",
+                duration = "", seconds = "", runTime = "", genre = "", plot = "", description = "", adultFlag = "";
+        reader.beginObject();
+        while (reader.hasNext()) {
+            String k = reader.nextName();
+            switch (k) {
+                case "name": name = clean(value(reader)); break;
+                case "o_name": original = clean(value(reader)); break;
+                case "cover_big": big = value(reader).trim(); break;
+                case "movie_image": image = value(reader).trim(); break;
+                case "cover": cover = value(reader).trim(); break;
+                case "releasedate": case "releaseDate": case "release_date": { String v = value(reader).trim(); if (release.isEmpty()) release = v; break; }
+                case "year": year = value(reader).trim(); break;
+                case "rating": rating = value(reader).trim(); break;
+                case "duration": duration = value(reader).trim(); break;
+                case "duration_secs": seconds = value(reader).trim(); break;
+                case "episode_run_time": runTime = value(reader).trim(); break;
+                case "genre": genre = clean(value(reader)); break;
+                case "plot": plot = clean(value(reader)); break;
+                case "description": description = clean(value(reader)); break;
+                case "is_adult": case "adult": adultFlag = value(reader); break;
+                default: reader.skipValue();
+            }
+        }
+        reader.endObject();
+        info.title = !name.isEmpty() ? name : original;
+        for (String candidate : new String[]{big, image, cover}) { String web = LiveTvData.web(candidate); if (!web.isEmpty()) { info.poster = web; break; } }
+        if (year.matches("(19|20)\\d\\d")) info.year = year;
+        else { java.util.regex.Matcher m = java.util.regex.Pattern.compile("(19|20)\\d\\d").matcher(release); if (m.find()) info.year = m.group(); }
+        try { double r = Double.parseDouble(rating.replace(',', '.')); if (r > 0 && r <= 10) info.rating = (r == Math.floor(r) ? String.valueOf((int) r) : String.format(Locale.US, "%.1f", r)); } catch (Exception ignored) { }
+        int minutes = 0;
+        try { int secs = Integer.parseInt(seconds); if (secs > 0) minutes = Math.round(secs / 60f); } catch (Exception ignored) { }
+        if (minutes == 0 && duration.matches("\\d{1,2}:\\d{2}(:\\d{2})?")) { String[] parts = duration.split(":"); minutes = Integer.parseInt(parts[0]) * 60 + Integer.parseInt(parts[1]); }
+        if (minutes > 0) info.duration = (minutes >= 60 ? (minutes / 60) + " س " + (minutes % 60 > 0 ? (minutes % 60) + " د" : "") : minutes + " د").trim();
+        else { try { int run = Integer.parseInt(runTime.replaceAll("[^0-9]", "")); if (run > 0) info.duration = run + " د للحلقة"; } catch (Exception ignored) { } }
+        info.genre = genre;
+        info.plot = !plot.isEmpty() ? plot : description;
+        info.adult = truthy(adultFlag) || adult(genre) || adult(info.title);
+    }
+
+    /** One series' details and its seasons (get_series_info), kept so opening the series does not ask again. */
+    static Info seriesInfo(Context context, String seriesId, String seriesName, String seriesCover) throws Exception {
+        Info hit = INFO.get(SERIES_PREFIX + seriesId);
+        if (hit != null && hit.seasons != null) return hit;
+        Info info = new Info();
+        info.seasons = new ArrayList<>();
+        XtreamAccount.Credentials account = XtreamAccount.load(context);
+        if (account == null) return info;
         HttpURLConnection connection = open(account, "get_series_info&series_id=" + enc(seriesId));
         java.util.Map<String, Season> seasons = new java.util.LinkedHashMap<>();
         String user = enc(account.username), pass = enc(account.password);
@@ -345,6 +445,8 @@ final class XtreamLiveCatalog {
                         season.cover = LiveTvData.web(cover);
                     }
                     reader.endArray();
+                } else if (key.equals("info") && reader.peek() == JsonToken.BEGIN_OBJECT) {
+                    readInfo(reader, info);
                 } else if (key.equals("episodes") && reader.peek() == JsonToken.BEGIN_OBJECT) {
                     reader.beginObject();
                     while (reader.hasNext()) {
@@ -377,7 +479,9 @@ final class XtreamLiveCatalog {
             out.add(season);
         }
         out.sort((a, b) -> Integer.compare(number(a.number), number(b.number)));
-        return out;
+        info.seasons = out;
+        INFO.put(SERIES_PREFIX + seriesId, info);
+        return info;
     }
 
     private static void readEpisodes(JsonReader reader, String seasonNumber, java.util.Map<String, Season> seasons,

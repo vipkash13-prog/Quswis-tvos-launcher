@@ -87,16 +87,28 @@ def series_info(series_id):
     return {
         "seasons": [{"season_number": 2, "name": "الموسم 2", "cover": "http://10.0.2.2:8765/poster/4.png"},
                     {"season_number": 1, "name": "الموسم 1", "cover": "http://10.0.2.2:8765/poster/3.png"}],
-        "info": {"name": "طاش ما طاش", "cover": "http://10.0.2.2:8765/poster/0.png"},
+        "info": {"name": "طاش ما طاش", "cover": BIG % 1, "plot": "مسلسل كوميدي سعودي يتناول قضايا المجتمع بأسلوب ساخر.",
+                 "genre": "كوميديا", "releaseDate": "1993-01-01", "rating": "8.7", "episode_run_time": "30", "backdrop_path": []},
         "episodes": {
             "2": [episode(9011, 2, 2, "الحلقة الثانية من الموسم الثاني"), episode(9010, 1, 2, "بداية الموسم الثاني")],
             "1": [episode(9001, 1, 1, "البداية"), episode(9003, 3, 1, "الختام", "mp4"), episode(9002, 2, 1, "طاش ما طاش")],
         },
     }
 
+BIG = "http://10.0.2.2:8765/poster/big-%d.png"
+MOVIE_INFO = {
+    "5000": {"name": "الرسالة", "o_name": "The Message", "cover_big": BIG % 0, "movie_image": BIG % 0, "releasedate": "1976-03-09",
+             "rating": "8.2", "rating_5based": 4.1, "duration_secs": 10620, "duration": "02:57:00", "genre": "دراما، تاريخ",
+             "plot": "قصة بداية الدعوة الإسلامية في مكة والهجرة إلى المدينة، كما رواها المخرج مصطفى العقاد.", "backdrop_path": [BIG % 0]},
+    "5001": {"name": "عمر المختار", "cover_big": "", "releasedate": "1981", "rating": "0", "duration_secs": 0, "duration": "", "genre": "", "plot": ""},
+    "5003": {"name": "الكيف", "cover_big": BIG % 2, "releasedate": "1985-05-01", "rating": "7.9", "duration": "01:45:00", "genre": "كوميديا", "plot": "أخوان وتجربة تنقلب عليهما."},
+    "5005": {"name": "الإرهاب والكباب", "cover_big": BIG % 3, "year": "1992", "rating": "8.1", "duration_secs": 6300, "genre": "كوميديا", "plot": "يوم واحد في مجمع التحرير."},
+    "5006": {"name": "ولاد رزق", "cover_big": BIG % 4, "year": "2015", "genre": "Action", "is_adult": "1", "plot": "test"},
+    "5007": {"name": "الفيل الأزرق", "cover_big": BIG % 5, "year": "2014", "rating": "8", "duration": "02:50:00", "genre": "إثارة"},
+}
 
-def poster(index):
-    width, height = 200, 300
+
+def poster(index, width=200, height=300):
     colors = [(32, 92, 160), (160, 60, 40), (40, 140, 90), (150, 120, 30), (110, 50, 150), (30, 120, 140)]
     r, g, b = colors[index % len(colors)]
     rows = b"".join(b"\x00" + bytes((r, g, b)) * width for _ in range(height))
@@ -234,7 +246,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path.startswith("/poster/"):
-            body = poster(int(url.path.rsplit("/", 1)[1].split(".")[0] or 0))
+            leaf = url.path.rsplit("/", 1)[1].split(".")[0]
+            body = poster(int(leaf[4:]), 400, 600) if leaf.startswith("big-") else poster(int(leaf or 0))
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(body)))
@@ -284,6 +297,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json([])
         elif action == "get_series_info":
             self.send_json(series_info(q.get("series_id", "")))
+        elif action == "get_vod_info":
+            vod = q.get("vod_id", "")
+            self.send_json({"info": MOVIE_INFO.get(vod, {}), "movie_data": {"stream_id": int(vod or 0), "name": MOVIE_INFO.get(vod, {}).get("name", "")}})
         elif action == "get_vod_categories":
             self.send_json(MOVIE_CATEGORIES)
         elif action == "get_vod_streams":
