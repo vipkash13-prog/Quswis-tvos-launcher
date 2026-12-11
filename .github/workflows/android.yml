@@ -141,29 +141,29 @@ jobs:
           adb install -r dist/Quswis-tvOS-Launcher.apk
           adb install -r /tmp/quswis-ui/test.apk
           timeout 120 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.PrayerWindowInstrumentation | tee /tmp/quswis-ui/result.txt
-          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
+          adb logcat -d -b crash | tail -80 || true
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/prayer-window-1080.png dist/prayer-window-1080.png
           grep -q PRAYER_UI_OK /tmp/quswis-ui/result.txt
           adb shell am force-stop com.techgenius.tvoslauncher
           timeout 360 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.LiveTabInstrumentation | tee /tmp/quswis-ui/live.txt
-          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
+          adb logcat -d -b crash | tail -80 || true
           for f in live-tab-categories live-tab-channels live-tab-large live-tab-error; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q LIVE_TAB_OK /tmp/quswis-ui/live.txt
           adb shell am force-stop com.techgenius.tvoslauncher
           timeout 360 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.MoviesTabInstrumentation | tee /tmp/quswis-ui/movies.txt
-          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
+          adb logcat -d -b crash | tail -80 || true
           for f in movies-tab-categories movies-tab-films movies-tab-large; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q MOVIES_TAB_OK /tmp/quswis-ui/movies.txt
           grep -q "GET /movie/tester/secret/5000.mp4" /tmp/fake-xtream.log
           adb shell am force-stop com.techgenius.tvoslauncher
           timeout 400 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.SeriesTabInstrumentation | tee /tmp/quswis-ui/series.txt
-          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
+          adb logcat -d -b crash | tail -80 || true
           for f in series-tab-categories series-tab-series series-tab-seasons series-tab-episodes; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q SERIES_TAB_OK /tmp/quswis-ui/series.txt
           grep -q "GET /series/tester/secret/9001.mkv" /tmp/fake-xtream.log
           adb shell am force-stop com.techgenius.tvoslauncher
           timeout 400 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.VodPlayerInstrumentation | tee /tmp/quswis-ui/vod.txt
-          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
+          adb logcat -d -b crash | tail -80 || true
           for f in vod-player-seek vod-player-menu vod-player-subtitles; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q VOD_PLAYER_OK /tmp/quswis-ui/vod.txt
           adb shell am force-stop com.techgenius.tvoslauncher
