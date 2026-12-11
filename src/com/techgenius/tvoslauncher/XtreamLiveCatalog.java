@@ -26,6 +26,8 @@ final class XtreamLiveCatalog {
     private XtreamLiveCatalog() {}
 
     static final String CATEGORY_PREFIX = "xtream-cat:";
+    static final String MOVIE_CATEGORY_PREFIX = "xtream-vodcat:";
+    static final String MOVIE_PREFIX = "xtream-vod:";
 
     /** A readable failure for the viewer; its message is shown as it is. */
     static final class Failure extends IOException { Failure(String message, Throwable cause) { super(message, cause); } }
@@ -41,8 +43,9 @@ final class XtreamLiveCatalog {
         return ADULT.matcher(LiveTvData.normalize(text)).find();
     }
 
-    static boolean isCategory(LiveTvData.Channel c) { return c != null && c.id.startsWith(CATEGORY_PREFIX); }
-    static String categoryId(LiveTvData.Channel c) { return c.id.substring(CATEGORY_PREFIX.length()); }
+    static boolean isCategory(LiveTvData.Channel c) { return c != null && (c.id.startsWith(CATEGORY_PREFIX) || c.id.startsWith(MOVIE_CATEGORY_PREFIX)); }
+    static boolean isMovie(LiveTvData.Channel c) { return c != null && c.id.startsWith(MOVIE_PREFIX); }
+    static String categoryId(LiveTvData.Channel c) { return c.id.substring(c.id.indexOf(':') + 1); }
 
     private static String enc(String value) throws Exception { return URLEncoder.encode(value, "UTF-8").replace("+", "%20"); }
 
@@ -81,10 +84,13 @@ final class XtreamLiveCatalog {
     private static boolean truthy(String v) { return v.equals("1") || v.equalsIgnoreCase("true"); }
 
     /** The subscription's categories in the subscription's own order, as rows that open their channels. */
-    static List<LiveTvData.Channel> categories(Context context) throws Exception {
+    static List<LiveTvData.Channel> categories(Context context) throws Exception { return categories(context, false); }
+
+    /** {@code movies} selects the subscription's film (VOD) categories instead of its live ones. */
+    static List<LiveTvData.Channel> categories(Context context, boolean movies) throws Exception {
         XtreamAccount.Credentials account = XtreamAccount.load(context);
         if (account == null) return new ArrayList<>();
-        HttpURLConnection connection = open(account, "get_live_categories");
+        HttpURLConnection connection = open(account, movies ? "get_vod_categories" : "get_live_categories");
         List<LiveTvData.Channel> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         try (InputStream in = new BufferedInputStream(connection.getInputStream(), 32768);
@@ -106,10 +112,10 @@ final class XtreamLiveCatalog {
                 reader.endObject();
                 if (id.isEmpty() || name.isEmpty() || !seen.add(id) || truthy(adultFlag) || adult(name)) continue;
                 LiveTvData.Channel row = new LiveTvData.Channel();
-                row.id = CATEGORY_PREFIX + id;
+                row.id = (movies ? MOVIE_CATEGORY_PREFIX : CATEGORY_PREFIX) + id;
                 row.name = name;
                 row.sourceName = name;
-                row.groups = "Xtream Category";
+                row.groups = movies ? "Xtream Movie Category" : "Xtream Category";
                 row.website = account.server;
                 out.add(row);
             }
@@ -131,9 +137,18 @@ final class XtreamLiveCatalog {
      * Returns how many channels were delivered. {@code parts} returns false to stop early.
      */
     static int channels(Context context, String categoryId, String categoryName, int partSize, Parts parts) throws Exception {
+        return items(context, false, categoryId, categoryName, partSize, parts);
+    }
+
+    /** Films of one VOD category, with their posters, handed over in parts like the live channels. */
+    static int movies(Context context, String categoryId, String categoryName, int partSize, Parts parts) throws Exception {
+        return items(context, true, categoryId, categoryName, partSize, parts);
+    }
+
+    private static int items(Context context, boolean movies, String categoryId, String categoryName, int partSize, Parts parts) throws Exception {
         XtreamAccount.Credentials account = XtreamAccount.load(context);
         if (account == null) return 0;
-        HttpURLConnection connection = open(account, "get_live_streams&category_id=" + enc(categoryId));
+        HttpURLConnection connection = open(account, (movies ? "get_vod_streams" : "get_live_streams") + "&category_id=" + enc(categoryId));
         int delivered = 0;
         List<LiveTvData.Channel> part = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -153,7 +168,7 @@ final class XtreamLiveCatalog {
                     switch (key) {
                         case "stream_id": id = value(reader).trim(); break;
                         case "name": name = value(reader).trim(); break;
-                        case "stream_icon": icon = value(reader); break;
+                        case "stream_icon": case "cover": if (icon.isEmpty()) icon = value(reader); else reader.skipValue(); break;
                         case "container_extension": extension = value(reader).trim().toLowerCase(Locale.ROOT); break;
                         case "is_adult": adultFlag = value(reader); break;
                         case "category_id": category = value(reader).trim(); break;
@@ -164,19 +179,19 @@ final class XtreamLiveCatalog {
                 // Some panels ignore category_id and send everything: keep only this category.
                 if (!category.isEmpty() && !category.equals(categoryId)) continue;
                 if (!id.matches("[0-9]+") || name.isEmpty() || !seen.add(id) || truthy(adultFlag) || adult(name)) continue;
-                if (!extension.matches("[a-z0-9]{1,8}")) extension = "m3u8";
+                if (!extension.matches("[a-z0-9]{1,8}")) extension = movies ? "mp4" : "m3u8";
                 LiveTvData.Channel channel = new LiveTvData.Channel();
-                channel.id = "xtream:" + id;
+                channel.id = (movies ? MOVIE_PREFIX : "xtream:") + id;
                 channel.name = name;
                 channel.sourceName = name;
                 channel.logo = LiveTvData.web(icon);
                 channel.groups = categoryName;
                 channel.website = account.server;
                 LiveTvData.Endpoint primary = new LiveTvData.Endpoint();
-                primary.url = account.server + "/live/" + user + "/" + pass + "/" + id + "." + extension;
-                primary.feed = "Xtream Live";
+                primary.url = account.server + (movies ? "/movie/" : "/live/") + user + "/" + pass + "/" + id + "." + extension;
+                primary.feed = movies ? "Xtream Movie" : "Xtream Live";
                 channel.streams.add(primary);
-                if (!extension.equals("ts")) {
+                if (!movies && !extension.equals("ts")) {
                     LiveTvData.Endpoint fallback = new LiveTvData.Endpoint();
                     fallback.url = account.server + "/live/" + user + "/" + pass + "/" + id + ".ts";
                     fallback.feed = "Xtream Live fallback";
@@ -194,10 +209,10 @@ final class XtreamLiveCatalog {
             throw f;
         } catch (java.net.SocketTimeoutException e) {
             if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
-            throw new Failure("انقطع رد سيرفر الاشتراك أثناء تحميل قنوات القسم. ما وصل منها معروض، ويمكنك التحديث.", e);
+            throw new Failure("انقطع رد سيرفر الاشتراك أثناء تحميل " + (movies ? "أفلام" : "قنوات") + " القسم. ما وصل منها معروض، ويمكنك التحديث.", e);
         } catch (IllegalStateException | IOException e) {
             if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
-            throw new Failure("وصل رد غير مفهوم من سيرفر الاشتراك أثناء تحميل قنوات القسم.", e);
+            throw new Failure("وصل رد غير مفهوم من سيرفر الاشتراك أثناء تحميل " + (movies ? "أفلام" : "قنوات") + " القسم.", e);
         } finally {
             connection.disconnect();
         }
