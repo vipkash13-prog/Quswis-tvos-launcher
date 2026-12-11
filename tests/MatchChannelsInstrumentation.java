@@ -71,7 +71,10 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             app.getSharedPreferences("match_center", 0).edit().putStringSet("selected", leagues).commit();
             app.getSharedPreferences("match_carriers", 0).edit().clear().commit();
             XtreamAccount.save(app, SERVER, "sport", "secret");
+            MatchSites.testBase = SERVER;          // the three sites' stand-ins (tests/fake_xtream_server.py)
+            MatchChannels.rememberAfter = 1500;    // (a minute on the device)
             MatchChannels.resetForTest();
+            MatchChannels.forgetChoicesForTest(app);
             long now = System.currentTimeMillis();
             List<JSONObject> matches = new ArrayList<>();
             matches.add(match("t1", "ksa.1", "دوري روشن السعودي", now + 20 * 60_000L, "pre", "Al Hilal", "Al Nassr"));
@@ -97,6 +100,8 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             check(!cut[0], "The card's channel line is cut: " + hilal);
             // the log writes what each channel's guide says at the match
             check(hilalTrace.contains("✓ يعرضها: «Roshn League: Al Hilal vs Al Nassr»") && hilalTrace.contains("يعرض غيرها: «Al Ahli vs Al Fateh»"), "The guides' words in the log: " + hilalTrace);
+            // Yallakora says Thmanyah 1, whose guide shows another match: refused, the guide's channel stays
+            check(hilalTrace.contains("يلا كورة: «ثمانية 1» → مرفوضة: دليلها يعرض «Al Ahli vs Al Fateh»") && hilalTrace.contains("كووورة: ") && hilalTrace.contains("فوت موب: "), "The sites in the log: " + hilalTrace);
             progress("MATCH_CARD_THMANYAH " + hilal + " || " + hilalTrace);
             shot("match-card-upcoming.png");
 
@@ -123,31 +128,66 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             shot("match-details.png");
             runOnMainSync(() -> center.closeDetailsForTest());
 
-            // live: STC's channels show rugby and another match, the section's name is no channel: STARZPLAY, not sure → the broadcaster alone
+            // live: FotMob names STARZPLAY SPORTS 2, whose guide is empty: opened, sure (STC's channels show rugby and another match)
             runOnMainSync(() -> center.selectTabForTest(MatchCenterData.LIVE));
             check(waitFor(() -> center.rowTextForTest(0).contains("Juventus") || center.rowTextForTest(0).contains("يوفنتوس"), 10000), "Live tab: " + row(0));
-            check(waitFor(() -> center.rowTextForTest(0).contains("ستارز بلاي"), 30000), "Juventus card: " + row(0));
+            check(waitFor(() -> center.rowTextForTest(0).contains("ستارز بلاي ٢"), 30000), "Juventus card: " + row(0));
             String juve = row(0), juveTrace = MatchChannels.trace(matches.get(1));
-            check(!juve.matches(".*ستارز بلاي [٠-٩].*"), "Unsure number must not be written: " + juve);
-            check(juveTrace.contains("رياضة أخرى") && juveTrace.contains("يعرض غيرها") && juveTrace.contains("غير مؤكدة"), "Juventus log: " + juveTrace);
+            check(juveTrace.contains("فوت موب: «STARZPLAY SPORTS 2» → ✓ اختيرت") && juveTrace.contains("(من فوت موب)") && juveTrace.contains("رياضة أخرى"), "Juventus log: " + juveTrace);
             MatchCarriers.Options jo = MatchChannels.options(matches.get(1));
-            check(jo != null && "131".equals(jo.copies.get(0).id), "Juventus chose " + (jo == null ? "nothing" : jo.copies));
+            check(jo != null && "132".equals(jo.copies.get(0).id) && jo.sure, "Juventus chose " + (jo == null ? "nothing" : jo.copies));
             runOnMainSync(() -> cut[0] = center.stateCutForTest(0));
             check(!cut[0], "The live card's channel line is cut: " + juve);
-            progress("MATCH_CARD_STARZPLAY_GUESSED " + juve + " || " + juveTrace);
+            progress("MATCH_SITE_FOTMOB " + juve + " || " + juveTrace);
             shot("match-card-live.png");
 
-            // a press opens the channel at once in full screen; Up and Down go through STARZPLAY's channels
+            // a press opens the site's channel at once in full screen; Up and Down go through STARZPLAY's channels
             runOnMainSync(() -> center.rowViewForTest(0).performClick());
             check(waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.full && host.liveTvDialog.engine.endpoint != null, 15000), "The player did not open in full screen");
-            check(playingUrl().contains("/sport/secret/131."), "Opened " + playingUrl());
+            check(playingUrl().contains("/sport/secret/132."), "Opened " + playingUrl());
             progress("MATCH_OPENED " + playingUrl());
             shot("match-player.png");
-            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(500); waitForIdleSync();
-            check(playingUrl().contains("/sport/secret/132."), "Down should open STARZPLAY SPORTS 2: " + playingUrl());
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP); SystemClock.sleep(500); waitForIdleSync();
-            check(playingUrl().contains("/sport/secret/131."), "Up should return to STARZPLAY SPORTS 1: " + playingUrl());
-            progress("MATCH_UP_DOWN_SAME_BROADCASTER");
+            check(playingUrl().contains("/sport/secret/131."), "Up should open STARZPLAY SPORTS 1: " + playingUrl());
+            // staying on it (a minute on the device) keeps it for this match
+            check(waitFor(() -> "starzplay1".equals(MatchChannels.savedChoice(app, "ita.1:t2")), 8000), "Not kept: " + MatchChannels.savedChoice(app, "ita.1:t2"));
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(500); waitForIdleSync();
+            check(playingUrl().contains("/sport/secret/132."), "Down should return to STARZPLAY SPORTS 2: " + playingUrl());
+            runOnMainSync(() -> host.liveTvDialog.dismiss());
+            waitFor(() -> host.liveTvDialog == null, 5000);
+            // (Down then closed at once: not kept) the kept one opens at once next time
+            check("starzplay1".equals(MatchChannels.savedChoice(app, "ita.1:t2")), "The quick Down replaced the kept channel");
+            runOnMainSync(() -> center.rowViewForTest(0).performClick());
+            check(waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.engine.endpoint != null, 15000), "The player did not open again");
+            check(playingUrl().contains("/sport/secret/131."), "The kept channel should open: " + playingUrl());
+            progress("MATCH_KEPT_BY_ARROWS " + playingUrl());
+            runOnMainSync(() -> host.liveTvDialog.dismiss());
+            waitFor(() -> host.liveTvDialog == null, 5000);
+
+            // no number from any site or guide (Kooora names beIN without its number): a list to pick from, the pick kept
+            runOnMainSync(() -> center.selectTabForTest(MatchCenterData.LEAGUE_TAB));
+            int[] ars = {-1};
+            check(waitFor(() -> { for (int i = 0; i < 5; i++) if (center.rowTextForTest(i).contains("أرسنال")) { ars[0] = i; return true; } return false; }, 10000), "No Arsenal card");
+            String arsTrace0 = MatchChannels.trace(matches.get(2));
+            check(arsTrace0.contains("كووورة: «beIN SPORTS» → الناقل بلا رقم القناة"), "Arsenal log: " + arsTrace0);
+            runOnMainSync(() -> center.rowViewForTest(ars[0]).performClick());
+            check(waitFor(() -> MatchChannels.pickerForTest != null && MatchChannels.pickerForTest.isShowing(), 9000), "No picker for Arsenal: " + MatchChannels.lastPressNote);
+            String[] labels = MatchChannels.pickerLabelsForTest;
+            check(labels != null && labels.length == 2 && labels[0].contains("بي إن سبورت ١") && labels[1].contains("بي إن سبورت ٢") && host.liveTvDialog == null, "Picker: " + Arrays.toString(labels));
+            progress("MATCH_PICKER " + Arrays.toString(labels));
+            shot("match-picker.png");
+            runOnMainSync(() -> MatchChannels.chooseForTest(1));
+            check(waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.engine.endpoint != null, 15000), "The picked channel did not open");
+            check(playingUrl().contains("/sport/secret/122."), "Picked beIN 2: " + playingUrl());
+            check("bein2".equals(MatchChannels.savedChoice(app, "eng.1:t3")), "The pick was not kept");
+            runOnMainSync(() -> host.liveTvDialog.dismiss());
+            waitFor(() -> host.liveTvDialog == null, 5000);
+            runOnMainSync(() -> center.rowViewForTest(ars[0]).performClick());
+            check(waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.engine.endpoint != null, 15000), "The kept pick did not open");
+            check(playingUrl().contains("/sport/secret/122.") && MatchChannels.pickerForTest == null, "The kept pick should open at once: " + playingUrl());
+            runOnMainSync(() -> center.showMatchesForTest(matches));
+            check(waitFor(() -> center.rowTextForTest(ars[0]).contains("بي إن سبورت ٢"), 5000), "The card should write the kept pick: " + center.rowTextForTest(ars[0]));
+            progress("MATCH_PICK_KEPT " + playingUrl());
             runOnMainSync(() -> host.liveTvDialog.dismiss());
             waitFor(() -> host.liveTvDialog == null, 5000);
 
@@ -179,7 +219,8 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
 
             runOnMainSync(() -> center.dismiss());
             XtreamAccount.clear(app);
-            result.putString("stream", "MATCH_CHANNELS_OK: rules (six broadcasters), cards, press opens in full screen, Up/Down, dead copy skipped, Arabic copies only, long OK details, match log, table settings\n");
+            MatchSites.testBase = null;
+            result.putString("stream", "MATCH_CHANNELS_OK: rules (six broadcasters), sites first (a guide showing another match refuses), picker, choices kept, cards, press opens in full screen, Up/Down, dead copy skipped, Arabic copies only, long OK details, match log, table settings\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "MATCH_CHANNELS_FAILED: " + error + "\n");

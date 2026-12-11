@@ -253,6 +253,29 @@ final class MatchCarriersRules {
             && o.trace.contains("[قسم: TR| SPORTS] — مرفوضة: تركية"), "the sections in the log: " + o.trace);
     }
 
+    /** The sites first: their number opens, an empty guide is no refusal, a guide showing another match is. */
+    static void sitesFirst() {
+        List<MatchCarriers.Ch> panel = new ArrayList<>(); for (int i = 1; i <= 4; i++) panel.add(ch("t" + i, "THMANYAH " + i + " HD", "AR| SPORTS"));
+        MatchCarriers.Match m = new MatchCarriers.Match("s", "دوري روشن السعودي ksa.1", KICK, "pre", "Al Qadsiah", "القادسية", "Al Fateh", "الفتح");
+        List<String[]> yallaTwo = Arrays.asList(new String[]{"يلا كورة", "ثمانية 2", ""}, new String[]{"كووورة", "", "لم تُذكر المباراة"}, new String[]{"فوت موب", "", "لم تُذكر المباراة"});
+        MatchCarriers.Options o = MatchCarriers.options(m, panel, guides("t3", new ArrayList<MatchCarriers.Prog>()), KICK, null, yallaTwo);
+        eq("t2", o.copies.get(0).id, "Yallakora's Thmanyah 2 with no guide at all");
+        yes(o.sure && !o.guessed && "يلا كورة".equals(o.origin), "sure, from Yallakora: " + o.trace);
+        yes(o.trace.contains("يلا كورة: «ثمانية 2» → ✓ اختيرت") && o.trace.contains("كووورة: لم تُذكر المباراة") && o.trace.contains("(من يلا كورة)"), "the sites in the log: " + o.trace);
+        MatchCarriers.Options c = MatchCarriers.options(m, panel, guides("t2", on("القادسية × الفتح")), KICK, null, yallaTwo);
+        yes(c.trace.contains("وأكّدها الدليل"), "the guide confirms: " + c.trace);
+        List<String[]> wrong = Arrays.asList(new String[]{"يلا كورة", "ثمانية 1", ""}, new String[]{"كووورة", "Thmanyah", ""}, new String[]{"فوت موب", "ثمانية 3", ""});
+        MatchCarriers.Options r = MatchCarriers.options(m, panel, guides("t1", on("الهلال × النصر")), KICK, null, wrong);
+        eq("t3", r.copies.get(0).id, "Yallakora's channel shows another match: FotMob's");
+        yes(r.trace.contains("يلا كورة: «ثمانية 1» → مرفوضة: دليلها يعرض «الهلال × النصر»") && r.trace.contains("كووورة: «Thmanyah» → الناقل بلا رقم القناة") && "فوت موب".equals(r.origin), "refused by the guide: " + r.trace);
+        List<String[]> none = Arrays.asList(new String[]{"يلا كورة", "", "المباراة بلا قناة"}, new String[]{"كووورة", "", "لم تُذكر المباراة"}, new String[]{"فوت موب", "", "تعذّرت القراءة (HTTP 403)"});
+        MatchCarriers.Options n = MatchCarriers.options(m, panel, guides(), KICK, null, none);
+        yes(!n.sure && n.guessed, "no number anywhere: not sure (the viewer picks): " + n.trace);
+        List<String[]> other = Arrays.asList(new String[]{"يلا كورة", "SSC 1", ""}, new String[]{"كووورة", "", ""}, new String[]{"فوت موب", "", ""});
+        MatchCarriers.Options x = MatchCarriers.options(m, panel, guides(), KICK, null, other);
+        yes(!x.sure && x.trace.contains("ليست من ناقل البطولة"), "a channel of another network: " + x.trace);
+    }
+
     /** The log says what each channel's guide writes at the match, or that it is empty. */
     static void theGuideInTheLog() {
         List<MatchCarriers.Ch> panel = new ArrayList<>(); for (int i = 1; i <= 4; i++) panel.add(ch("t" + i, "THMANYAH " + i + " HD", "KSA| SPORTS"));
@@ -277,7 +300,7 @@ final class MatchCarriersRules {
             {"BROADCASTER_SECTIONS", (Runnable) MatchCarriersRules::theBroadcastersSections}, {"QADSIAH_ON_THMANYAH_2", (Runnable) MatchCarriersRules::qadsiahOnThmanyah2},
             {"BIG_SUBSCRIPTION_QUICK", (Runnable) MatchCarriersRules::aBigSubscriptionIsQuick},
             {"ARABIC_COPIES_ONLY", (Runnable) MatchCarriersRules::arabicCopiesOnly}, {"GUIDE_IN_THE_LOG", (Runnable) MatchCarriersRules::theGuideInTheLog},
-            {"AR_PREFIX_FIRST", (Runnable) MatchCarriersRules::arPrefixFirst}};
+            {"AR_PREFIX_FIRST", (Runnable) MatchCarriersRules::arPrefixFirst}, {"SITES_FIRST", (Runnable) MatchCarriersRules::sitesFirst}};
         for (Object[] c : checks) {
             try { ((Runnable) c[1]).run(); } catch (AssertionError e) { throw new AssertionError(c[0] + ": " + e.getMessage(), e); }
             passed.add((String) c[0]);

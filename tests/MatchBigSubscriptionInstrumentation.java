@@ -67,10 +67,12 @@ public final class MatchBigSubscriptionInstrumentation extends Instrumentation {
     }
 
     /** Opens the center with Al Qadsiah × Al Fateh 20 minutes ahead and presses it at once; returns the app's own time to the player. */
-    private long pressAtOnce(String user, String id) throws Exception {
+    private long pressAtOnce(String user, String id, String sites) throws Exception {
         Context app = getTargetContext();
         XtreamAccount.save(app, SERVER, user, "secret");
         MatchChannels.resetForTest();
+        MatchChannels.forgetChoicesForTest(app);
+        MatchSites.testBase = sites;
         List<JSONObject> matches = new ArrayList<>();
         matches.add(match(id, System.currentTimeMillis() + 20 * 60_000L));
         runOnMainSync(() -> { MatchCenterDialog.open(host, host.getWindow().getDecorView()); center = host.matchCenterDialog; });
@@ -80,12 +82,12 @@ public final class MatchBigSubscriptionInstrumentation extends Instrumentation {
         // pressed at once: the center is still reading the subscription in the background
         long t0 = SystemClock.uptimeMillis();
         runOnMainSync(() -> center.rowViewForTest(0).performClick());
-        boolean opened = waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.engine.endpoint != null, 12000);
+        boolean opened = waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.engine.endpoint != null || MatchChannels.pickerForTest != null && MatchChannels.pickerForTest.isShowing(), 12000);
         long seen = SystemClock.uptimeMillis() - t0;
         progress("MATCH_BIG_PRESS " + user + ": app " + MatchChannels.lastPressMillis + " ms, seen " + seen + " ms, " + MatchChannels.lastPressNote + " → " + playingUrl());
         check(opened, "No channel opened within 12 s (" + user + "): " + MatchChannels.lastPressNote);
         check(MatchChannels.lastPressMillis >= 0 && MatchChannels.lastPressMillis <= 8000, "The press took " + MatchChannels.lastPressMillis + " ms (" + user + ")");
-        check(seen <= 8500, "The player appeared after " + seen + " ms (" + user + ")");
+        check(seen <= 8500, "The player or the picker appeared after " + seen + " ms (" + user + ")");
         progress("MATCH_BIG_LOG " + user + ": " + MatchChannels.trace(matches.get(0)));
         return MatchChannels.lastPressMillis;
     }
@@ -112,7 +114,7 @@ public final class MatchBigSubscriptionInstrumentation extends Instrumentation {
             host = (MainActivity) startActivitySync(launch); waitForIdleSync();
 
             // 1) the guides answer: Thmanyah 2, sure
-            long ms = pressAtOnce("big", "q1");
+            long ms = pressAtOnce("big", "q1", SERVER);
             check(playingUrl().contains("/big/secret/900002."), "Al Qadsiah × Al Fateh should open Thmanyah 2: " + playingUrl() + " — " + MatchChannels.lastPressNote);
             check(MatchChannels.lastPressNote.endsWith(" sure"), "Thmanyah 2 should be sure: " + MatchChannels.lastPressNote);
             shot("match-big-player.png");
@@ -127,15 +129,27 @@ public final class MatchBigSubscriptionInstrumentation extends Instrumentation {
             closeAll();
             progress("MATCH_BIG_THMANYAH_2 in " + ms + " ms; " + memory());
 
-            // 2) the guides take 12 seconds: Thmanyah's first channel within eight seconds, not sure
-            long slow = pressAtOnce("bigslow", "q2");
-            check(playingUrl().contains("/bigslow/secret/900001."), "Late guides: Thmanyah's first channel: " + playingUrl());
-            check(MatchChannels.lastPressNote.endsWith(" unsure"), "Late guides: not sure: " + MatchChannels.lastPressNote);
+            // 2) the guides take 12 seconds (an empty, slow guide, as on the device), Yallakora says Thmanyah 2: opened at once, sure
+            long slow = pressAtOnce("bigslow", "q2", SERVER);
+            check(playingUrl().contains("/bigslow/secret/900002."), "Yallakora's Thmanyah 2 without a guide: " + playingUrl() + " — " + MatchChannels.lastPressNote);
+            check(MatchChannels.lastPressNote.endsWith(" sure"), "From the site: sure: " + MatchChannels.lastPressNote);
+            check(MatchChannels.trace(match("q2", 0)).contains("يلا كورة: «ثمانية 2» → ✓ اختيرت"), "Log: " + MatchChannels.trace(match("q2", 0)));
             closeAll();
-            progress("MATCH_BIG_SLOW_GUIDE in " + slow + " ms; " + memory());
+            progress("MATCH_BIG_SITE_NO_GUIDE in " + slow + " ms; " + memory());
+
+            // 3) no site and no guide: the list to pick from, within eight seconds
+            long none = pressAtOnce("bigslow", "q3", SERVER + "/empty");
+            check(MatchChannels.pickerForTest != null && MatchChannels.pickerLabelsForTest.length == 4, "Picker: " + MatchChannels.lastPressNote);
+            progress("MATCH_BIG_PICKER " + Arrays.toString(MatchChannels.pickerLabelsForTest));
+            runOnMainSync(() -> MatchChannels.chooseForTest(1));
+            check(waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.engine.endpoint != null, 10000), "The picked channel did not open");
+            check(playingUrl().contains("/bigslow/secret/900002."), "Picked Thmanyah 2: " + playingUrl());
+            closeAll();
+            progress("MATCH_BIG_SLOW_GUIDE in " + none + " ms; " + memory());
 
             XtreamAccount.clear(app);
-            result.putString("stream", "MATCH_BIG_OK: 30,000 channels, the channel within 8 s (" + ms + " ms with the guide, " + slow + " ms without), no crash; " + memory() + "\n");
+            MatchSites.testBase = null;
+            result.putString("stream", "MATCH_BIG_OK: 30,000 channels, within 8 s (" + ms + " ms with the guide, " + slow + " ms from the site without a guide, " + none + " ms to the picker), no crash; " + memory() + "\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "MATCH_BIG_FAILED: " + error + "\n");

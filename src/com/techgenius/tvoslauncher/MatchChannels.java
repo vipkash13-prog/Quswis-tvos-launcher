@@ -115,6 +115,8 @@ final class MatchChannels {
         if (m == null) return null;
         List<String> table = MatchCarriers.forCompetition(m.competition);
         if (table.isEmpty()) return null;
+        Context c = appContext;
+        if (c != null) { String shown = choices(c).getString(m.key + "|name", null); if (shown != null && savedChoice(c, m.key) != null) return shown; }
         MatchCarriers.Options o = OPTIONS.get(m.key);
         if (o == null || o.copies.isEmpty()) return MatchCarriers.name(table.get(0));
         if (o.sure && !o.guessed) return MatchCarriers.shortArabic(o.copies.get(0).name);
@@ -174,8 +176,11 @@ final class MatchChannels {
      * changed. Runs again only after a minute, for a new match, or when a match reaches half an hour before its kickoff or
      * its kickoff (then its broadcasters' guides are read again).
      */
+    private static volatile Context appContext;
+
     static void prepare(Context context, List<JSONObject> rows, Runnable changed) {
         Context app = context.getApplicationContext();
+        appContext = app;
         if (!XtreamAccount.has(app)) return;
         long now = now();
         List<MatchCarriers.Match> list = new ArrayList<>();
@@ -234,6 +239,7 @@ final class MatchChannels {
         int read = guides(account, fams, again, System.currentTimeMillis() + 60_000L, gen);
         Log.i(TAG, channels.size() + " channels of " + MatchCarriers.names(new ArrayList<>(fams)) + " from " + DONE.size() + " of " +
             (sections == null ? 0 : sections.size()) + " sections, " + read + " guides read, in " + (SystemClock.uptimeMillis() - t0) + " ms");
+        MatchSites.refresh(System.currentTimeMillis() + 40_000L);
         List<MatchCarriers.Ch> all = MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), fams);
         MatchCarriers.Probe probe = probeForTest != null ? probeForTest : c -> alive(account, c);
         Map<String, MatchCarriers.Options> out = new HashMap<>();
@@ -243,7 +249,7 @@ final class MatchChannels {
                 // (a channel found dead stays left until the next check time)
                 out.put(m.key, previous); continue;
             }
-            out.put(m.key, MatchCarriers.options(m, all, GUIDES, now, checkNow.contains(m.key) ? probe : null));
+            out.put(m.key, MatchCarriers.options(m, all, GUIDES, now, checkNow.contains(m.key) ? probe : null, MatchSites.forMatch(m)));
         }
         MatchCarriers.spread(list, out, all, GUIDES, now);
         if (gen != generation) return false;   // (another account meanwhile: this is out of date)
@@ -547,11 +553,70 @@ final class MatchChannels {
     /** What a press opens: the broadcaster's channels for Up and Down, the one to start on; or a message. */
     private static final class Plan {
         final List<LiveTvData.Channel> list; final int index; final String chosen, note, error; final boolean sure;
+        /** No number from anywhere: the viewer picks among [list] ([labels]: each channel and what its guide says). */
+        boolean pick; String[] labels; String broadcaster = "";
         Plan(List<LiveTvData.Channel> list, int index, String chosen, boolean sure, String note, String error) {
             this.list = list; this.index = index; this.chosen = chosen; this.sure = sure; this.note = note; this.error = error;
         }
         static Plan error(String message) { return new Plan(null, 0, "", false, "", message); }
     }
+
+    /** The broadcaster's channels to pick from (one channel only: opened, not sure). */
+    private static Plan picker(XtreamAccount.Credentials a, MatchCarriers.Match m, String fam, List<MatchCarriers.Ch> mine, String note) throws Exception {
+        List<MatchCarriers.Ch> sisters = MatchCarriers.familyChannels(fam, mine);
+        if (sisters.isEmpty()) {
+            List<MatchCarriers.Ch> one = MatchCarriers.familyCopies(fam, mine);
+            if (one.isEmpty()) return null;
+            return plan(a, m, one, fam, mine, false, note);
+        }
+        List<LiveTvData.Channel> list = new ArrayList<>(); String[] labels = new String[sisters.size()];
+        for (int i = 0; i < sisters.size(); i++) {
+            List<MatchCarriers.Ch> copies = MatchCarriers.familyCopies(MatchCarriers.aliasKey(sisters.get(i).name), mine);
+            list.add(toChannel(a, copies));
+            labels[i] = MatchCarriers.shortArabic(sisters.get(i).name) + "   —   " + MatchCarriers.guideNote(copies, GUIDES, m, now());
+        }
+        if (list.size() == 1) return plan(a, m, MatchCarriers.familyCopies(MatchCarriers.aliasKey(sisters.get(0).name), mine), fam, mine, false, note);
+        Plan p = new Plan(list, 0, sisters.get(0).name, false, note, null);
+        p.pick = true; p.labels = labels; p.broadcaster = MatchCarriers.name(fam);
+        return p;
+    }
+
+    // ---------------------------------------------------------------- the viewer's own choice for a match
+
+    /** How long a channel reached with Up or Down must stay on to be kept for the match (shorter in the tests). */
+    static volatile long rememberAfter = 60_000L;
+
+    private static SharedPreferences choices(Context c) { return c.getApplicationContext().getSharedPreferences("match_choice", Context.MODE_PRIVATE); }
+
+    /** Keeps [channelName]'s channel («thmanyah2») for the match [key]: opened at once next time. */
+    static void remember(Context c, String key, String channelName) {
+        try {
+            String k = MatchCarriers.aliasKey(channelName);
+            if (key == null || k.isEmpty()) return;
+            choices(c).edit().putString(key, k).putString(key + "|name", MatchCarriers.shortArabic(channelName)).putLong(key + "|at", System.currentTimeMillis()).apply();
+            PRESSED.put(key, "اختيارك المحفوظ: " + MatchCarriers.shortArabic(channelName));
+            Log.i(TAG, "remembered " + key + " → " + k);
+        } catch (Throwable ignored) { }
+    }
+
+    /** The channel kept for the match («thmanyah2»), or null; a choice older than a day is forgotten. */
+    static String savedChoice(Context c, String key) {
+        try {
+            SharedPreferences p = choices(c);
+            String k = p.getString(key, null);
+            if (k == null) return null;
+            if (System.currentTimeMillis() - p.getLong(key + "|at", 0) > 24 * 3600_000L) { p.edit().remove(key).remove(key + "|at").remove(key + "|name").apply(); return null; }
+            return k;
+        } catch (Throwable e) { return null; }
+    }
+
+    static void forgetChoicesForTest(Context c) { choices(c).edit().clear().commit(); }
+
+    /** For the tests: the picker on screen (null: none), its lines, and choosing one. */
+    static volatile android.app.AlertDialog pickerForTest;
+    static volatile String[] pickerLabelsForTest;
+    private static volatile java.util.function.IntConsumer pickerChoice;
+    static void chooseForTest(int i) { java.util.function.IntConsumer c = pickerChoice; if (c != null) c.accept(i); }
 
     private static Plan plan(XtreamAccount.Credentials a, MatchCarriers.Match m, List<MatchCarriers.Ch> copies, String fam, List<MatchCarriers.Ch> mine, boolean sure, String note) throws Exception {
         String f = MatchCarriers.family(copies.get(0).name);
@@ -580,22 +645,41 @@ final class MatchChannels {
         if (mine.isEmpty()) return Plan.error(System.currentTimeMillis() >= wallStart + 5500
             ? "لم يرسل اشتراكك قنوات " + who + " في الوقت؛ جرّب مرة ثانية بعد قليل."
             : "لا توجد قنوات " + who + " في أقسام الرياضة في اشتراكك.");
-        List<MatchCarriers.Ch> first = MatchCarriers.nearest(table, mine);
-        if (!first.isEmpty()) early.set(plan(a, m, first, table.get(0), mine, false, "أول قناة للناقل (لم يصل الدليل خلال ٨ ثوانٍ)"));
+        // the viewer's own choice for this match first
+        String saved = savedChoice(app, m.key);
+        if (saved != null) {
+            List<MatchCarriers.Ch> mineSaved = MatchCarriers.familyCopies(saved, mine);
+            if (!mineSaved.isEmpty()) return plan(a, m, mineSaved, MatchCarriers.trimDigits(saved), mine, true, "اختيارك المحفوظ لهذه المباراة");
+        }
+        String firstFam = table.get(0);
+        for (String f : table) if (!MatchCarriers.familyChannels(f, mine).isEmpty() || !MatchCarriers.familyCopies(f, mine).isEmpty()) { firstFam = f; break; }
+        Plan late = picker(a, m, firstFam, mine, "لم يصل رقمها خلال ٨ ثوانٍ: اختر القناة");
+        if (late != null) early.set(late);
         MatchCarriers.Options o = OPTIONS.get(m.key);
-        if (o == null || o.copies.isEmpty() && !"rejected".equals(o.source)) {
-            int read = guides(a, table, Collections.<String>emptyList(), wallStart + 7000, gen);
-            o = MatchCarriers.options(m, mine, GUIDES, now(), null);   // (no stream is checked on a press)
-            OPTIONS.putIfAbsent(m.key, o);
-            Log.i(TAG, "press " + m.key + ": " + mine.size() + " channels of " + who + ", " + read + " guides read now");
+        if (o == null || !o.sure) {
+            // the sites (with their own time) and the guides, at the same time
+            Thread sites = new Thread(() -> { try { MatchSites.refresh(wallStart + 6500); } catch (Throwable ignored) { } }, "quswis-match-sites");
+            java.util.concurrent.atomic.AtomicInteger got = new java.util.concurrent.atomic.AtomicInteger();
+            Thread guide = new Thread(() -> { try { got.set(guides(a, table, Collections.<String>emptyList(), wallStart + 7000, gen)); } catch (Throwable ignored) { } }, "quswis-match-guides");
+            sites.start(); guide.start();
+            try {
+                sites.join(Math.max(1, wallStart + 6600 - System.currentTimeMillis()));
+                // a site named a channel: its guide only confirms or refuses it, so it is waited for two seconds at most
+                boolean named = false; for (String[] x : MatchSites.forMatch(m)) if (!x[1].isEmpty()) named = true;
+                long until = named ? Math.min(System.currentTimeMillis() + 2000, wallStart + 7000) : wallStart + 7000;
+                guide.join(Math.max(1, until - System.currentTimeMillis()));
+            } catch (InterruptedException ignored) { }
+            int read = got.get();
+            MatchCarriers.Options fresh = MatchCarriers.options(m, mine, GUIDES, now(), null, MatchSites.forMatch(m));   // (no stream is checked on a press)
+            if (o == null || fresh.sure) { o = fresh; OPTIONS.put(m.key, o); }
+            Log.i(TAG, "press " + m.key + ": " + mine.size() + " channels of " + who + ", " + read + " guides read now — " + fresh.trace);
         }
-        List<MatchCarriers.Ch> copies = o.copies;
-        if (copies.isEmpty()) {
-            if ("rejected".equals(o.source)) { Log.i(TAG, m.key + " " + o.trace); return Plan.error("كل قنوات " + who + " في اشتراكك تعرض غير هذه المباراة الآن."); }
-            copies = first;
-            if (copies.isEmpty()) return Plan.error("لا توجد قنوات " + who + " في اشتراكك.");
-        }
-        return plan(a, m, copies, o.family.isEmpty() ? table.get(0) : o.family, mine, o.sure && !o.guessed, o.trace);
+        if (o.copies.isEmpty() && "rejected".equals(o.source)) { Log.i(TAG, m.key + " " + o.trace); return Plan.error("كل قنوات " + who + " في اشتراكك تعرض غير هذه المباراة الآن."); }
+        if (!o.copies.isEmpty() && o.sure && !o.guessed) return plan(a, m, o.copies, o.family.isEmpty() ? table.get(0) : o.family, mine, true, o.trace);
+        // no number from the sites or the guides: the viewer picks
+        Plan p = picker(a, m, o.family.isEmpty() ? firstFam : o.family, mine, o.trace);
+        if (p == null) p = picker(a, m, firstFam, mine, o.trace);
+        return p != null ? p : Plan.error("لا توجد قنوات " + who + " في اشتراكك.");
     }
 
     /**
@@ -606,6 +690,7 @@ final class MatchChannels {
     static void open(MainActivity host, JSONObject row) {
         try {
             Context app = host.getApplicationContext();
+            appContext = app;
             MatchCarriers.Match m = match(row);
             if (m == null) return;
             if (!XtreamAccount.has(app)) { toast(host, "أضف حساب الاشتراك من إعدادات مركز البث المباشر لفتح قنوات المباريات."); return; }
@@ -649,17 +734,43 @@ final class MatchChannels {
                 return;
             }
             String title = MatchCenterData.teamName(m.homeEn) + " × " + MatchCenterData.teamName(m.awayEn);
-            String said = "آخر ضغطة: فُتحت " + MatchCarriers.shortArabic(p.chosen) + " خلال " + String.format(Locale.US, "%.1f", ms / 1000.0) + " ث" + (p.sure ? " (مؤكدة بالدليل)" : " (غير مؤكدة)");
+            if (p.pick) { showPicker(host, m, p, title, ms); return; }
+            String said = "آخر ضغطة: فُتحت " + MatchCarriers.shortArabic(p.chosen) + " خلال " + String.format(Locale.US, "%.1f", ms / 1000.0) + " ث" + (p.note.startsWith("اختيارك") ? " (اختيارك المحفوظ)" : p.sure ? " (مؤكدة)" : " (غير مؤكدة)");
             PRESSED.put(m.key, said);
             lastPressMillis = ms; lastPressNote = p.chosen + (p.sure ? " sure" : " unsure");
             Log.i(TAG, "open " + m.key + " → " + p.chosen + " in " + ms + " ms" + (p.sure ? "" : " (غير مؤكدة، الأعلى والأسفل بين قنوات الناقل)") + " — " + p.note);
             if (host.liveTvDialog == null) LiveTvDialog.open(host, host.getWindow().getDecorView());
-            if (host.liveTvDialog != null) host.liveTvDialog.playMatch(p.list, p.index, title);
+            if (host.liveTvDialog != null) host.liveTvDialog.playMatch(p.list, p.index, title, m.key);
         } catch (Throwable e) {
             Log.w(TAG, "open " + m.key, e);
             lastPressMillis = ms; lastPressNote = "error: " + e;
             toast(host, "تعذّر فتح قناة المباراة: " + e.getMessage());
         }
+    }
+
+    /** No number from anywhere: a small list of the broadcaster's channels (and what each guide says); the one picked is kept for the match. */
+    private static void showPicker(MainActivity host, MatchCarriers.Match m, Plan p, String title, long ms) {
+        lastPressMillis = ms; lastPressNote = "picker " + p.list.size();
+        PRESSED.put(m.key, "آخر ضغطة: لا رقم من المواقع ولا الدليل، فُتحت قائمة قنوات " + p.broadcaster + " للاختيار");
+        Log.i(TAG, "press " + m.key + " → picker of " + p.list.size() + " channels in " + ms + " ms — " + p.note);
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        b.setTitle("اختر قناة " + p.broadcaster + " لمباراة " + title);
+        java.util.function.IntConsumer choose = which -> {
+            try {
+                android.app.AlertDialog d = pickerForTest;
+                pickerForTest = null; pickerLabelsForTest = null; pickerChoice = null;
+                if (d != null && d.isShowing()) d.dismiss();
+                if (which < 0 || which >= p.list.size() || host.isFinishing()) return;
+                remember(host, m.key, p.list.get(which).sourceName);
+                if (host.liveTvDialog == null) LiveTvDialog.open(host, host.getWindow().getDecorView());
+                if (host.liveTvDialog != null) host.liveTvDialog.playMatch(p.list, which, title, m.key);
+            } catch (Throwable e) { Log.w(TAG, "picker", e); toast(host, "تعذّر فتح القناة: " + e.getMessage()); }
+        };
+        b.setItems(p.labels, (d, which) -> choose.accept(which));
+        b.setNegativeButton("إلغاء", (d, w) -> { pickerForTest = null; pickerLabelsForTest = null; pickerChoice = null; });
+        android.app.AlertDialog dialog = b.create();
+        pickerChoice = choose; pickerLabelsForTest = p.labels; pickerForTest = dialog;
+        dialog.show();
     }
 
     private static void toast(Context c, String text) { try { Toast.makeText(c, text, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) { } }
@@ -670,5 +781,7 @@ final class MatchChannels {
         DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear(); OPTIONS.clear(); STAGE.clear(); PRESSED.clear(); REFUSED_SECTIONS.clear();
         synchronized (SEEN) { SEEN.clear(); }
         lastRun = 0; running = false; lastPressMillis = -1; lastPressNote = "";
+        MatchSites.resetForTest();
+        Context c = appContext; if (c != null) forgetChoicesForTest(c);
     }
 }

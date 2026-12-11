@@ -142,6 +142,40 @@ DEAD_STREAMS = {"102"}
 # name, among 500 channels; Al Qadsiah × Al Fateh is on Thmanyah 2's guide 15 minutes ahead (the match test puts its
 # kickoff 20 minutes ahead), Thmanyah 1 shows another match.
 BIG_ACCOUNTS = ("big", "bigslow")
+
+# Stand-ins for the three sites the match center reads the channel from (Yallakora, Kooora's schedule, FotMob's TV
+# guide), relative to now as the match test puts its matches: Al Hilal × Al Nassr and Al Qadsiah × Al Fateh 20 minutes
+# ahead, Juventus × Roma 10 minutes in, Arsenal × Chelsea 3 hours ahead. Under /empty the same pages list nothing.
+# (FotMob's real page could not be looked at from here: this stand-in only follows what the reader looks for.)
+def site_matches():
+    now = time.time()
+    return [("yalla", "الهلال", "النصر", "ثمانية 1", now + 20 * 60), ("yalla", "القادسية", "الفتح", "ثمانية 2", now + 20 * 60),
+            ("kooora", "أرسنال", "تشيلسي", "beIN SPORTS", now + 180 * 60), ("fotmob", "يوفنتوس", "روما", "STARZPLAY SPORTS 2", now - 10 * 60)]
+
+
+def iso_utc(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+
+
+def site_page(path, empty):
+    rows = [] if empty else site_matches()
+    if path.endswith("/yallakora/match-center"):
+        cards = ""
+        for site, home, away, channel, at in rows:
+            if site != "yalla":
+                continue
+            cairo = time.strftime("%H:%M", time.gmtime(at + 2 * 3600))   # (Cairo is UTC+2 in December)
+            cards += ('<a href="/match?liveScoreMatchId="%d" class="future"><div class="teamA"><p>%s</p></div>'
+                      '<div class="MResult"><span class="time">%s</span></div><div class="teamB"><p>%s</p></div>'
+                      '<div class="channel icon-channel">%s</div></a>') % (abs(hash(home)) % 100000, home, cairo, away, channel)
+        return '<html><body><div class="1 matchCard"><h2>دوري روشن السعودي</h2>%s</div></body></html>' % cards
+    if path.endswith("/kooora/schedule"):
+        events = [{"name": "%s ضد %s" % (h, a), "startDate": iso_utc(at), "schedule": [{"name": c}]} for site, h, a, c, at in rows if site == "kooora"]
+        data = {"props": {"pageProps": {"data": {"scheduleGroups": [{"events": events}]}}}}
+    else:
+        matches = [{"home": {"name": h}, "away": {"name": a}, "status": {"utcTime": iso_utc(at)}, "stations": [{"name": c}]} for site, h, a, c, at in rows if site == "fotmob"]
+        data = {"props": {"pageProps": {"tvGuide": {"leagues": [{"name": "Serie A", "matches": matches}]}}}}
+    return '<html><body><script id="__NEXT_DATA__" type="application/json">%s</script></body></html>' % json.dumps(data, ensure_ascii=False)
 BIG_CATEGORIES = [{"category_id": "900", "category_name": "KSA| SPORTS", "parent_id": 0}]
 BIG_CATEGORIES += [{"category_id": str(1000 + i), "category_name": "EN| SPORTS %d" % (i + 1), "parent_id": 0} for i in range(30)]
 BIG_CATEGORIES += [{"category_id": str(2000 + i), "category_name": ("EN| ENTERTAINMENT %d" if i % 2 else "أفلام %d") % (i + 1), "parent_id": 0} for i in range(180)]
@@ -344,6 +378,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+        if url.path.endswith(("/yallakora/match-center", "/kooora/schedule", "/fotmob/tv-guide")):
+            body = site_page(url.path, url.path.startswith("/empty/")).encode("utf-8")
+            self.log_message("site %s", url.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if any(url.path.startswith("/live/%s/secret/" % u) for u in BIG_ACCOUNTS):
             body = b"\x47" + b"\x00" * 187

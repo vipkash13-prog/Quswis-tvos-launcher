@@ -510,11 +510,14 @@ final class MatchCarriers {
         /** «none» (not in the table), «rejected» (every channel of the broadcaster shows something else or is dead), «empty» (none in the subscription), «guide», «nearest». */
         final String source;
         final String trace;
+        /** The site that named the channel (empty: the guide or nothing). */
+        String origin = "";
         final List<Object[]> pool;   // {key, status} of every channel looked at, in order, for spread()
         Options(List<Ch> copies, List<String> table, String family, boolean sure, boolean guessed, String source, String trace, List<Object[]> pool) {
             this.copies = copies; this.table = table; this.family = family; this.sure = sure; this.guessed = guessed; this.source = source; this.trace = trace; this.pool = pool;
         }
-        Options with(List<Ch> c, boolean s, boolean g, String src, String note) { return new Options(c, table, c.isEmpty() ? family : family(c.get(0).name).isEmpty() ? family : family(c.get(0).name), s, g, src, trace + note, pool); }
+        Options with(List<Ch> c, boolean s, boolean g, String src, String note) { return withOrigin(new Options(c, table, c.isEmpty() ? family : family(c.get(0).name).isEmpty() ? family : family(c.get(0).name), s, g, src, trace + note, pool)); }
+        private Options withOrigin(Options o) { o.origin = o.sure ? origin : ""; return o; }
     }
 
     private static String keyOf(Ch c) { String k = aliasKey(c.name); return k.isEmpty() ? "#" + c.id : k; }
@@ -547,7 +550,15 @@ final class MatchCarriers {
      * (checked only near the kickoff, one at a time, when [probe] is given); the one whose guide names the match is
      * chosen. None does: the first channel that shows nothing else, not sure (guessed).
      */
-    static Options options(Match m, List<Ch> allIn, Map<String, List<Prog>> guides, long now, Probe probe) {
+    static Options options(Match m, List<Ch> allIn, Map<String, List<Prog>> guides, long now, Probe probe) { return options(m, allIn, guides, now, probe, null); }
+
+    /**
+     * As above, the sites first ([sites]: {site, channel text, note} in the order to trust them): the first channel a
+     * site names that the subscription has is chosen, sure, unless its guide shows another match or another sport at
+     * the time (an empty guide is no refusal); its guide naming the match confirms it. No site gives a number: the
+     * guides, as before.
+     */
+    static Options options(Match m, List<Ch> allIn, Map<String, List<Prog>> guides, long now, Probe probe, List<String[]> sites) {
         List<String> table = forCompetition(m.competition);
         List<Ch> mine = relevant(withoutHeadings(allIn), table), all = new ArrayList<>();
         List<String> refused = new ArrayList<>();
@@ -574,24 +585,60 @@ final class MatchCarriers {
         Probe check = near ? probe : null;
         List<String> dead = new ArrayList<>();
         String chosen = null; List<Ch> copies = new ArrayList<>(); boolean sure = false;
+        // 1) the sites, in their order
+        StringBuilder siteLog = new StringBuilder(); String origin = "", hint = null; boolean confirmed = false;
+        if (sites != null) for (String[] site : sites) {
+            if (siteLog.length() > 0) siteLog.append("؛ ");
+            siteLog.append(site[0]).append(": ");
+            if (site[1].isEmpty()) { siteLog.append(site[2]); continue; }
+            siteLog.append("«").append(cut(site[1])).append("»");
+            if (chosen != null) continue;   // (decided by an earlier site: only said)
+            String verdict = null;
+            for (String part : site[1].split("\\s*(?:/|،|,|\\+|&| و )\\s*")) {
+                String k = aliasKey(part);
+                if (k.isEmpty()) { if (verdict == null) verdict = "ليست من قنوات الناقلين الستة"; continue; }
+                String f = trimDigits(k);
+                if (!table.contains(f)) { verdict = "ليست من ناقل البطولة في الجدول (" + names(table) + ")"; continue; }
+                if (k.equals(f)) { if (hint == null) hint = f; verdict = "الناقل بلا رقم القناة"; continue; }
+                List<Ch> cs = keys.containsKey(k) ? keys.get(k) : familyCopies(k, all);
+                if (cs.isEmpty()) { verdict = "ليست في اشتراكك (أو نسخها من دول أخرى)"; continue; }
+                if (!keys.containsKey(k)) { keys.put(k, cs); status.put(k, statusOf(cs, guides, m, now)); }
+                Object[] st = status.get(k); int code = (Integer) st[0];
+                if (code == OTHER_MATCH || code == OTHER_SPORT) { verdict = "مرفوضة: دليلها يعرض «" + cut((String) st[1]) + "»"; continue; }
+                List<Ch> w = working(k, keys, status, check, dead);
+                if (w == null) { verdict = "مرفوضة: لا تعمل"; continue; }
+                chosen = k; copies = w; sure = true; origin = site[0]; confirmed = code == CARRIES;
+                verdict = confirmed ? "✓ اختيرت، وأكّدها الدليل" : "✓ اختيرت (الدليل لا يعرض غيرها)";
+                break;
+            }
+            if (verdict != null) siteLog.append(" → ").append(verdict);
+        }
+        // 2) the guides, as before
         List<String> carrying = new ArrayList<>();
         for (String k : keys.keySet()) if ((Integer) status.get(k)[0] == CARRIES) carrying.add(k);
         carrying.sort(Comparator.comparingInt(k -> k.startsWith("ev:") || k.startsWith("cat:") ? 3 : guideOnly(k, all) ? 2 : 1));
-        for (String k : carrying) { List<Ch> w = working(k, keys, status, check, dead); if (w == null) continue; chosen = k; copies = w; sure = true; break; }
-        if (chosen == null) for (String k : keys.keySet()) {
+        if (chosen == null) for (String k : carrying) { List<Ch> w = working(k, keys, status, check, dead); if (w == null) continue; chosen = k; copies = w; sure = true; break; }
+        final String nearFam = hint;   // (a site named the broadcaster without its number: its channels first)
+        List<String> order = new ArrayList<>(keys.keySet());
+        if (nearFam != null) order.sort(Comparator.comparingInt(k -> trimDigits(k).equals(nearFam) ? 0 : 1));
+        if (chosen == null) for (String k : order) {
             if ((Integer) status.get(k)[0] != UNKNOWN || guideOnly(k, all)) continue;
             List<Ch> w = working(k, keys, status, check, dead); if (w == null) continue; chosen = k; copies = w; break;
         }
         List<Object[]> pool = new ArrayList<>();
         for (String k : keys.keySet()) pool.add(new Object[]{k, status.get(k)[0]});
-        String trace = traceOf(table, keys.keySet(), status, all, chosen, sure) + (dead.isEmpty() ? "" : " · لا تعمل: " + String.join("، ", dead)) + refusedNote(refused);
+        String how = origin.isEmpty() ? " (مؤكدة بالدليل)" : " (من " + origin + (confirmed ? "، وأكّدها الدليل)" : ")");
+        String trace = "الناقل: " + (table.isEmpty() ? "— (ليست في الجدول)" : names(table)) + (sites == null ? "" : " · المواقع: " + siteLog)
+            + traceOf(table, keys.keySet(), status, all, chosen, sure, how).substring(("الناقل: " + (table.isEmpty() ? "— (ليست في الجدول)" : names(table))).length()) + (dead.isEmpty() ? "" : " · لا تعمل: " + String.join("، ", dead)) + refusedNote(refused);
         String fam = table.isEmpty() ? "" : table.get(0);
         if (chosen == null) {
             String source = table.isEmpty() ? "none" : keys.isEmpty() ? "empty" : "rejected";
             return new Options(new ArrayList<>(), table, fam, false, false, source, trace, pool);
         }
         String chosenFam = chosen.startsWith("ev:") || chosen.startsWith("cat:") ? (family(copies.get(0).name).isEmpty() ? catFamily(copies.get(0)) : family(copies.get(0).name)) : trimDigits(chosen);
-        return new Options(copies, table, chosenFam, sure, !sure, sure ? "guide" : "nearest", trace, pool);
+        Options o = new Options(copies, table, chosenFam, sure, !sure, sure ? (origin.isEmpty() ? "guide" : "site") : "nearest", trace, pool);
+        o.origin = origin;
+        return o;
     }
 
     private static String refusedNote(List<String> refused) {
@@ -616,7 +663,22 @@ final class MatchCarriers {
 
     private static String cut(String t) { return t == null ? "" : t.length() > 80 ? t.substring(0, 80) + "…" : t; }
 
-    private static String traceOf(List<String> table, Collection<String> keys, Map<String, Object[]> status, List<Ch> all, String chosen, boolean sure) {
+    private static Object[] statusOf(List<Ch> cs, Map<String, List<Prog>> guides, Match m, long now) {
+        List<Prog> ps = new ArrayList<>(); boolean read = false;
+        for (Ch c : cs) { List<Prog> g = guides.get(c.id); if (g != null) { read = true; ps.addAll(g); } }
+        Object[] st = status(ps, m, now);
+        return new Object[]{st[0], st[1], !read ? "unread" : ps.isEmpty() ? "empty" : st[2]};
+    }
+
+    /** What a channel's guide says at the match, shortly, for the picker: «يعرض «…»», «الدليل فاضي». */
+    static String guideNote(List<Ch> cs, Map<String, List<Prog>> guides, Match m, long now) {
+        Object[] st = statusOf(cs, guides, m, now); int code = (Integer) st[0]; String t = cut((String) st[1]);
+        if (code == CARRIES) return "✓ دليلها يذكر المباراة";
+        if (code == OTHER_MATCH || code == OTHER_SPORT) return "✗ دليلها: «" + t + "»";
+        return "unread".equals(st[2]) ? "لم يُقرأ دليلها" : "empty".equals(st[2]) ? "الدليل فاضي" : t.isEmpty() ? "الدليل ما فيه شيء وقتها" : "الدليل: «" + t + "»";
+    }
+
+    private static String traceOf(List<String> table, Collection<String> keys, Map<String, Object[]> status, List<Ch> all, String chosen, boolean sure, String how) {
         StringBuilder looked = new StringBuilder();
         for (String k : keys) {
             Object[] s = status.get(k);
@@ -635,7 +697,7 @@ final class MatchCarriers {
         }
         return "الناقل: " + (table.isEmpty() ? "— (ليست في الجدول)" : names(table)) +
             " · فُحصت: " + (looked.length() == 0 ? "لا شيء في الاشتراك" : looked) +
-            " · المختارة: " + (chosen == null ? "لا شيء" : labelWithSection(chosen, all) + (sure ? " (مؤكدة بالدليل)" : " (غير مؤكدة)"));
+            " · المختارة: " + (chosen == null ? "لا شيء" : labelWithSection(chosen, all) + (sure ? how : " (غير مؤكدة)"));
     }
 
     /**
