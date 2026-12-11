@@ -65,7 +65,7 @@ jobs:
         export RELEASE_KEYSTORE=/tmp/quswis-release.keystore
         test -s "$RELEASE_KEYSTORE"
         chmod +x build.sh
-        VERSION_NAME="1.0.226" VERSION_CODE="226" ./build.sh
+        VERSION_NAME="1.0.227" VERSION_CODE="227" ./build.sh
         mkdir -p dist
         cp build/tvos-home.apk dist/Quswis-tvOS-Launcher.apk
         ls -lh dist/Quswis-tvOS-Launcher.apk
@@ -74,7 +74,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         retention-days: 1
-        name: Quswis-tvOS-Launcher-1.0.226
+        name: Quswis-tvOS-Launcher-1.0.227
         path: dist/Quswis-tvOS-Launcher.apk
         if-no-files-found: error
 
@@ -221,14 +221,14 @@ jobs:
       uses: softprops/action-gh-release@v2
       if: success() && github.ref == 'refs/heads/main'
       with:
-        tag_name: v1.0.226
+        tag_name: v1.0.227
         target_commitish: ${{ github.sha }}
-        name: OUSWIS 1.0.226
+        name: OUSWIS 1.0.227
         body: |
-          الجديد في 1.0.226:
-          • «الأفلام» و«المسلسلات»: الوقوف على فيلم أو مسلسل يعرض بطاقة معلوماته في المربع الكبير (الصورة كاملة، الاسم، السنة، التقييم، المدة، التصنيف، القصة، وعدد المواسم للمسلسل) من معلومات الاشتراك نفسه، وOK يشغّل الفيلم أو يفتح المواسم.
-          • المعلومات تُطلب فقط للي تقف عليه بعد نصف ثانية وتُحفظ، والفيلم الشغّال لا يتوقف أثناء التصفح، والإباحي مخفي دائمًا.
-          يشمل كل ما في 1.0.225. نفس المفتاح ونفس اسم الحزمة، ويتثبّت فوق 1.0.225 وفوق المعاينات بدون حذف التطبيق.
+          الجديد في 1.0.227:
+          • الأفلام والحلقات: ما عادت تطلع «متوقف مؤقتًا» ولا الشريط الأزرق وقت التحميل المؤقت؛ تطلع دائرة تحميل صغيرة بدون كتابة إذا زاد الانتظار عن ثانية.
+          • «متوقف مؤقتًا» تطلع فقط لما تضغط إيقاف، وتبقى ثابتة لين تضغط تشغيل. القنوات المباشرة بدون تغيير.
+          يشمل كل ما في 1.0.226. نفس المفتاح ونفس اسم الحزمة، ويتثبّت فوق 1.0.226 وفوق المعاينات بدون حذف التطبيق.
         prerelease: false
         files: |
           dist/Quswis-tvOS-Launcher.apk
