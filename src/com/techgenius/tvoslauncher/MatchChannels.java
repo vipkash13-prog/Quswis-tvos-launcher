@@ -328,7 +328,7 @@ final class MatchChannels {
 
     /** The broadcasters (of the six) not found yet among the channels read. */
     private static List<String> missing(Collection<String> fams) {
-        List<String> out = new ArrayList<>(); List<MatchCarriers.Ch> all = channels;
+        List<String> out = new ArrayList<>(); List<MatchCarriers.Ch> all = MatchCarriers.allowed(channels);   // (other countries' copies do not count)
         for (String f : fams) if (!MatchCarriers.hasFamily(f, all)) out.add(f);
         return out;
     }
@@ -354,13 +354,19 @@ final class MatchChannels {
             boolean mine = false; for (String x : missing) if (f.contains(x)) { mine = true; break; }
             if (mine) named.add(s); else if (MatchCarriers.sectionOrder(s[1]) >= 0) rest.add(s);
         }
-        named.sort(Comparator.comparingInt(s -> { int o = MatchCarriers.sectionOrder(s[1]); return o == 0 || o == 2 ? 0 : 1; }));
-        rest.sort(Comparator.comparingInt(s -> MatchCarriers.sectionOrder(s[1])));
-        List<String[]> queue = new ArrayList<>(named); queue.addAll(rest);
-        Set<String> keepAll = new HashSet<>(); for (String[] s : named) keepAll.add(s[0]);
-        for (int i = 0; i < queue.size() && !missing.isEmpty() && System.currentTimeMillis() < deadline; i += 3) {
-            if (gen != generation) return;
-            readSections(a, queue.subList(i, Math.min(i + 3, queue.size())), keepAll, deadline, gen);
+        // «AR|» sections first (all of them), then other Arabic ones, then the rest; the sports sections only when none names it
+        List<List<String[]>> tiers = new ArrayList<>();
+        for (int r = 0; r < 3; r++) { List<String[]> t = new ArrayList<>(); for (String[] x : named) if (MatchCarriers.sectionRank(x[1]) == r) t.add(x); tiers.add(t); }
+        rest.sort(Comparator.<String[]>comparingInt(x -> MatchCarriers.sectionRank(x[1])).thenComparingInt(x -> MatchCarriers.sectionOrder(x[1])));
+        tiers.add(rest);
+        Set<String> keepAll = new HashSet<>(); for (String[] x : named) keepAll.add(x[0]);
+        for (int t = 0; t < tiers.size() && !missing.isEmpty(); t++) {
+            List<String[]> queue = tiers.get(t);
+            for (int i = 0; i < queue.size() && System.currentTimeMillis() < deadline; i += 3) {
+                if (gen != generation) return;
+                readSections(a, queue.subList(i, Math.min(i + 3, queue.size())), keepAll, deadline, gen);
+                if (t > 0 && missing(fams).isEmpty()) break;   // («AR|» sections are read in full: every Arabic copy)
+            }
             missing = missing(fams);
         }
         if (!missing.isEmpty()) Log.i(TAG, "not found: " + MatchCarriers.names(missing) + " (" + DONE.size() + " of " + secs.size() + " sections read)");

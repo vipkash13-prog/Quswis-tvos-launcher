@@ -199,7 +199,7 @@ final class MatchCarriersRules {
         MatchCarriers.Match m = new MatchCarriers.Match("q", "دوري روشن السعودي ksa.1", KICK, "pre", "Al Qadsiah", "القادسية", "Al Fateh", "الفتح");
         MatchCarriers.Options o = MatchCarriers.options(m, panel, guides("t1", on("دوري روشن: الهلال × النصر"), "t2", on("دوري روشن السعودي: القادسية × الفتح"), "t3", on("استوديو ثمانية")), KICK, null);
         yes(o.sure && !o.guessed, "sure: " + o.trace);
-        eq("t2", o.copies.get(0).id, "Thmanyah 2's best copy");
+        eq("f2", o.copies.get(0).id, "Thmanyah 2's copy in the «AR|» section first (AR| wins over anything)");
         eq("ثمانية ٢", MatchCarriers.shortArabic(o.copies.get(0).name), "the card's channel");
         MatchCarriers.Options en = MatchCarriers.options(m, panel, guides("f2", on("Roshn League: Al Qadsiah vs Al Fateh")), KICK, null);
         eq("ثمانية ٢", MatchCarriers.shortArabic(en.copies.get(0).name), "the English guide too: " + en.trace);
@@ -235,6 +235,24 @@ final class MatchCarriersRules {
         eq("y", MatchCarriers.nearest(Arrays.asList("thmanyah"), MatchCarriers.allowed(thm)).get(0).id, "every broadcaster: Thmanyah too");
     }
 
+    /** «AR|» is the strongest mark; a section starting with another country's code is refused; the log names each channel's section. */
+    static void arPrefixFirst() {
+        yes(MatchCarriers.arPrefix("AR| BEIN SPORTS 8K & 4K") && MatchCarriers.arPrefix("AR: beIN SPORTS 1") && !MatchCarriers.arPrefix("ARSENAL TV"), "AR| marks");
+        eq("فرنسية", MatchCarriers.foreignSection("FR| beIN SPORTS ARABIC"), "a section starting with FR| is refused even if it says Arabic");
+        eq("تركية", MatchCarriers.foreignSection("TR| SPORTS"), "TR|");
+        eq("بريطانية", MatchCarriers.foreignSection("UK| SPORTS"), "UK|");
+        yes(MatchCarriers.foreignSection("AR| BEIN SPORTS F⚽") == null && MatchCarriers.foreignSection("F: SPORTS") == null && MatchCarriers.foreignSection("M: STARZPLAY SPORT") == null, "AR| and F: / M: are no country");
+        eq(0, MatchCarriers.sectionRank("AR| BEIN SPORTS 8K & 4K"), "AR| sections first");
+        eq(1, MatchCarriers.sectionRank("ARABIC SPORTS"), "other Arabic sections next");
+        eq(2, MatchCarriers.sectionRank("SPORTS"), "the rest last");
+        List<MatchCarriers.Ch> panel = Arrays.asList(ch("g1", "beIN SPORTS 1 HD", "ARABIC SPORTS"), ch("n1", "beIN SPORTS 1 HD", "SPORTS"),
+            ch("a1", "F: beIN SPORTS 1 HD", "AR| BEIN SPORTS F⚽"), ch("f1", "FR| beIN SPORTS 1 HD", "AR| BEIN SPORTS F⚽"), ch("t1", "beIN SPORTS 1", "TR| SPORTS"));
+        MatchCarriers.Options o = MatchCarriers.options(match("ap", "الدوري الإسباني", "Barcelona", "Sevilla"), panel, guides(), KICK, null);
+        eq(Arrays.asList("a1", "g1", "n1"), ids(o.copies), "AR| first, then Arabic, then no country");
+        yes(o.trace.contains("[قسم: AR| BEIN SPORTS Fo]") && o.trace.contains("FR| beIN SPORTS 1 HD [قسم: AR| BEIN SPORTS Fo] — مرفوضة: فرنسية")
+            && o.trace.contains("[قسم: TR| SPORTS] — مرفوضة: تركية"), "the sections in the log: " + o.trace);
+    }
+
     /** The log says what each channel's guide writes at the match, or that it is empty. */
     static void theGuideInTheLog() {
         List<MatchCarriers.Ch> panel = new ArrayList<>(); for (int i = 1; i <= 4; i++) panel.add(ch("t" + i, "THMANYAH " + i + " HD", "KSA| SPORTS"));
@@ -258,7 +276,8 @@ final class MatchCarriersRules {
             {"ONE_CHANNEL_PER_TIME", (Runnable) MatchCarriersRules::neverOneChannelForTwoMatchesAtOnce},
             {"BROADCASTER_SECTIONS", (Runnable) MatchCarriersRules::theBroadcastersSections}, {"QADSIAH_ON_THMANYAH_2", (Runnable) MatchCarriersRules::qadsiahOnThmanyah2},
             {"BIG_SUBSCRIPTION_QUICK", (Runnable) MatchCarriersRules::aBigSubscriptionIsQuick},
-            {"ARABIC_COPIES_ONLY", (Runnable) MatchCarriersRules::arabicCopiesOnly}, {"GUIDE_IN_THE_LOG", (Runnable) MatchCarriersRules::theGuideInTheLog}};
+            {"ARABIC_COPIES_ONLY", (Runnable) MatchCarriersRules::arabicCopiesOnly}, {"GUIDE_IN_THE_LOG", (Runnable) MatchCarriersRules::theGuideInTheLog},
+            {"AR_PREFIX_FIRST", (Runnable) MatchCarriersRules::arPrefixFirst}};
         for (Object[] c : checks) {
             try { ((Runnable) c[1]).run(); } catch (AssertionError e) { throw new AssertionError(c[0] + ": " + e.getMessage(), e); }
             passed.add((String) c[0]);

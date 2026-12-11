@@ -266,22 +266,61 @@ final class MatchCarriers {
     /** The name says Arabic: «AR», «ARABIC», «MENA», Saudi, the Gulf. */
     static boolean arabicMark(String name) { return ARABIC_MARK.matcher(plain(name)).find(); }
 
-    /** Why a copy is never opened («فرنسية»), or null: another country in its name, or in its section's when its name says nothing Arabic. */
+    /** «AR|» (or «AR:») at the start: Arabic, the strongest mark of all. */
+    private static final Pattern AR_PREFIX = Pattern.compile("^[^\\p{L}\\p{N}]*(?i:ar)\\s*[|:]");
+    /** Another country's code at the start («FR|», «TR:», «UK|»). */
+    private static final Pattern FOREIGN_PREFIX = Pattern.compile("^[^\\p{L}\\p{N}]*(FR|FRA|TR|TUR|UK|GB|US|USA|EN|ES|ESP|IT|ITA|DE|GER|PT|POR|NL|BE|CH|CA|AU|ID|MY|IN|PL|GR|RO|RU|SE|NO|DK|FI|AL|AT|BR|MX|LAT|EXYU|YU|IR|PK|AF|KU|KUR)\\s*[|:]", Pattern.CASE_INSENSITIVE);
+    private static final String[][] PREFIX_COUNTRY = {{"FR", "فرنسية"}, {"FRA", "فرنسية"}, {"TR", "تركية"}, {"TUR", "تركية"}, {"UK", "بريطانية"}, {"GB", "بريطانية"},
+        {"US", "أمريكية"}, {"USA", "أمريكية"}, {"EN", "إنجليزية"}, {"ES", "إسبانية"}, {"ESP", "إسبانية"}, {"IT", "إيطالية"}, {"ITA", "إيطالية"}, {"DE", "ألمانية"},
+        {"GER", "ألمانية"}, {"PT", "برتغالية"}, {"POR", "برتغالية"}, {"NL", "هولندية"}, {"BE", "بلجيكية"}, {"CH", "سويسرية"}, {"CA", "كندية"}, {"AU", "أسترالية"},
+        {"ID", "إندونيسية"}, {"MY", "ماليزية"}, {"IN", "هندية"}, {"PL", "بولندية"}, {"GR", "يونانية"}, {"RO", "رومانية"}, {"RU", "روسية"}, {"SE", "سويدية"},
+        {"NO", "نرويجية"}, {"DK", "دنماركية"}, {"FI", "فنلندية"}, {"AL", "ألبانية"}, {"AT", "نمساوية"}, {"BR", "برازيلية"}, {"MX", "مكسيكية"}, {"LAT", "لاتينية"},
+        {"EXYU", "يوغسلافية"}, {"YU", "يوغسلافية"}, {"IR", "إيرانية"}, {"PK", "باكستانية"}, {"AF", "أفغانية"}, {"KU", "كردية"}, {"KUR", "كردية"}};
+
+    static boolean arPrefix(String name) { return AR_PREFIX.matcher(plain(name)).find(); }
+
+    /** The other country a name starts with («FR|» → «فرنسية»), or null. */
+    static String foreignPrefix(String name) {
+        Matcher m = FOREIGN_PREFIX.matcher(plain(name));
+        if (!m.find()) return null;
+        String code = m.group(1).toUpperCase(Locale.ROOT);
+        for (String[] p : PREFIX_COUNTRY) if (p[0].equals(code)) return p[1];
+        return "أجنبية (" + code + ")";
+    }
+
+    /**
+     * Why a copy is never opened («فرنسية»), or null. «AR|» at the start of its name wins over everything; then another
+     * country in its name; then its section: «AR|» at its start, another country's code at its start (refused), an
+     * Arabic word, another country's name.
+     */
     static String rejected(Ch c) {
-        String byName = country(c.name);
+        if (arPrefix(c.name)) return null;
+        String byName = foreignPrefix(c.name);
+        if (byName == null) byName = country(c.name);
         if (byName != null) return byName;
-        if (arabicMark(c.name)) return null;
-        return arabicMark(c.category) ? null : country(c.category);
+        if (arPrefix(c.category)) return null;
+        String bySection = foreignPrefix(c.category);
+        if (bySection != null) return bySection;
+        if (arabicMark(c.name) || arabicMark(c.category)) return null;
+        return country(c.category);
     }
 
     /** Without other countries' copies. */
     static List<Ch> allowed(List<Ch> all) { List<Ch> out = new ArrayList<>(); for (Ch c : all) if (rejected(c) == null) out.add(c); return out; }
 
-    /** A section of another country, never read (unless it says Arabic too). */
-    static String foreignSection(String section) { return arabicMark(section) ? null : country(section); }
+    /** A section of another country, never read: its name starts with another country's code, or names one and says nothing Arabic. */
+    static String foreignSection(String section) {
+        if (arPrefix(section)) return null;
+        String p = foreignPrefix(section);
+        if (p != null) return p;
+        return arabicMark(section) ? null : country(section);
+    }
 
-    /** 0 an Arabic copy (its name or its section says so), 1 one that says no country. */
-    static int arabicRank(Ch c) { return arabicMark(c.name) || arabicMark(c.category) ? 0 : 1; }
+    /** 0 «AR|» at the start of its name or its section's, 1 another Arabic mark, 2 one that says no country. */
+    static int arabicRank(Ch c) { return arPrefix(c.name) || arPrefix(c.category) ? 0 : arabicMark(c.name) || arabicMark(c.category) ? 1 : 2; }
+
+    /** The order to read a broadcaster's sections in: 0 «AR|», 1 another Arabic mark, 2 the rest. */
+    static int sectionRank(String section) { return arPrefix(section) ? 0 : arabicMark(section) ? 1 : 2; }
 
     /** Which copy first: STC's own sections, then STC's short names, then quality (HD, FHD, unmarked, SD; 4K/H.265/RAW last), Arabic before foreign. */
     static long copyOrder(Ch c) {
@@ -496,6 +535,12 @@ final class MatchCarriers {
 
     private static String label(String key, List<Ch> all) { List<Ch> c = copiesFor(key, all); return c.isEmpty() ? key : shown(c.get(0).name); }
 
+    /** A channel in the log: its name and the section it came from. */
+    private static String labelWithSection(String key, List<Ch> all) {
+        List<Ch> c = copiesFor(key, all);
+        return c.isEmpty() ? key : shown(c.get(0).name) + " [قسم: " + plain(c.get(0).category).trim() + "]";
+    }
+
     /**
      * Each match's own channel: every channel of the table's broadcasters (by number, its section's channels too) is
      * checked against its guide; one showing another match or another sport is left, one that refuses to play is left
@@ -506,7 +551,7 @@ final class MatchCarriers {
         List<String> table = forCompetition(m.competition);
         List<Ch> mine = relevant(withoutHeadings(allIn), table), all = new ArrayList<>();
         List<String> refused = new ArrayList<>();
-        for (Ch c : mine) { String why = rejected(c); if (why == null) all.add(c); else refused.add(plain(c.name) + " — مرفوضة: " + why); }
+        for (Ch c : mine) { String why = rejected(c); if (why == null) all.add(c); else refused.add(plain(c.name) + " [قسم: " + plain(c.category).trim() + "] — مرفوضة: " + why); }
         LinkedHashMap<String, List<Ch>> keys = new LinkedHashMap<>();
         for (String fam : table) {
             for (Ch c : familyChannels(fam, all)) { String k = aliasKey(c.name); if (!keys.containsKey(k)) keys.put(k, familyCopies(k, all)); }
@@ -578,7 +623,7 @@ final class MatchCarriers {
             int st = (Integer) s[0]; String t = cut((String) s[1]); String note = s.length > 2 ? (String) s[2] : "";
             if ((k.startsWith("ev:") || k.startsWith("cat:")) && st == UNKNOWN) continue;
             if (looked.length() > 0) looked.append("؛ ");
-            looked.append(label(k, all)).append(' ');
+            looked.append(labelWithSection(k, all)).append(' ');
             switch (st) {
                 case CARRIES: looked.append("✓ يعرضها: «").append(t).append("»"); break;
                 case OTHER_MATCH: looked.append("✗ يعرض غيرها: «").append(t).append("»"); break;
@@ -590,7 +635,7 @@ final class MatchCarriers {
         }
         return "الناقل: " + (table.isEmpty() ? "— (ليست في الجدول)" : names(table)) +
             " · فُحصت: " + (looked.length() == 0 ? "لا شيء في الاشتراك" : looked) +
-            " · المختارة: " + (chosen == null ? "لا شيء" : label(chosen, all) + (sure ? " (مؤكدة بالدليل)" : " (غير مؤكدة)"));
+            " · المختارة: " + (chosen == null ? "لا شيء" : labelWithSection(chosen, all) + (sure ? " (مؤكدة بالدليل)" : " (غير مؤكدة)"));
     }
 
     /**

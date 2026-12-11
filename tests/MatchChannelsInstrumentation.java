@@ -105,7 +105,7 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             MatchCarriers.Options ao = MatchChannels.options(matches.get(2));
             String arsenalTrace = MatchChannels.trace(matches.get(2));
             check("121".equals(ao.copies.get(0).id) && !MatchCarriersRules.ids(ao.copies).contains("152"), "Arsenal copies: " + ao.copies);
-            check(arsenalTrace.contains("TR: beIN SPORTS 1 — مرفوضة: تركية") && arsenalTrace.contains("FR| beIN SPORTS — مرفوض: فرنسية"), "Arsenal log: " + arsenalTrace);
+            check(arsenalTrace.contains("TR: beIN SPORTS 1 [قسم: AR| beIN SPORTS] — مرفوضة: تركية") && arsenalTrace.contains("[قسم: AR| beIN SPORTS]") && arsenalTrace.contains("FR| beIN SPORTS — مرفوض: فرنسية"), "Arsenal log: " + arsenalTrace);
             progress("MATCH_ARABIC_ONLY " + arsenalTrace);
 
             // a long press on OK over the card opens its details and its log; a short one still opens the channel (below)
