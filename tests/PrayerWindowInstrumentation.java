@@ -29,6 +29,28 @@ public final class PrayerWindowInstrumentation extends Instrumentation {
         check(visited.size()==4,"All four shortcuts must be reachable, key="+key+" trace="+trace);
         check(focusedId()==first,"DPAD must wrap back to its start");
     }
+    private static android.view.View findByDescription(android.view.View v, String description) {
+        if (description.contentEquals(v.getContentDescription()==null?"":v.getContentDescription())) return v;
+        if (v instanceof android.view.ViewGroup) { android.view.ViewGroup g=(android.view.ViewGroup)v;
+            for (int i=0;i<g.getChildCount();i++) { android.view.View f=findByDescription(g.getChildAt(i),description); if (f!=null) return f; } }
+        return null;
+    }
+    /** The card name must be the whole phrase on one visible line, not clipped or shortened. */
+    private static String dhikrLabelProblem(android.view.View root) {
+        android.view.View tile=findByDescription(root,"الأذكار والتسبيح");
+        if (!(tile instanceof android.view.ViewGroup)) return "card not found";
+        android.view.ViewGroup g=(android.view.ViewGroup)tile;
+        for (int i=0;i<g.getChildCount();i++) if (g.getChildAt(i) instanceof android.widget.TextView) {
+            android.widget.TextView t=(android.widget.TextView)g.getChildAt(i);
+            if (!"الأذكار والتسبيح".contentEquals(t.getText())) return "text is '"+t.getText()+"'";
+            android.text.Layout l=t.getLayout(); if (l==null) return "label not laid out";
+            if (l.getLineCount()!=1) return "lines="+l.getLineCount();
+            if (l.getEllipsisCount(0)>0) return "shortened by ellipsis";
+            if (l.getHeight()>t.getHeight()-t.getPaddingTop()-t.getPaddingBottom()) return "clipped height";
+            return null;
+        }
+        return "label not found";
+    }
     private void progress(String stage){Bundle b=new Bundle();b.putString("stream",stage+"\n");sendStatus(1,b);}
     @Override public void onStart() {
         Bundle result=new Bundle();
@@ -46,6 +68,10 @@ public final class PrayerWindowInstrumentation extends Instrumentation {
             check(host.screenW==1920||host.screenW==3840,"Unexpected display width: "+host.screenW);
             progress("PRAYER_UI_DISPLAY_"+host.screenW+"x"+host.screenH);
             check(host.quranShortcut==null,"Duplicate Home Quran lens still exists");
+            String[] dhikr={null};
+            runOnMainSync(() -> dhikr[0]=dhikrLabelProblem(dialog.getWindow().getDecorView()));
+            check(dhikr[0]==null,"Dhikr card label: "+dhikr[0]);
+            progress("PRAYER_UI_DHIKR_LABEL_ONE_LINE");
             Bitmap preview=getUiAutomation().takeScreenshot();
             if(preview!=null) {
                 Bitmap small=Bitmap.createScaledBitmap(preview,960,540,true);

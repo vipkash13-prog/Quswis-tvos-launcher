@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line" ]
   workflow_dispatch:
 
 permissions:
@@ -218,3 +218,23 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+
+    - name: Publish Dhikr label test APK as a direct download
+      if: github.ref == 'refs/heads/fix/dhikr-label-one-line'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: dhikr-label-test
+        target_commitish: ${{ github.sha }}
+        name: تجربة - اسم بطاقة الأذكار والتسبيح على سطر واحد
+        body: |
+          نسخة تجربة: اسم «الأذكار والتسبيح» في الخدمات الإسلامية مكتوب على سطر واحد، بدون أي تغيير ثاني.
+          موقعة بالمفتاح الرسمي ونفس الرقم 1.0.224، تثبت فوق النسخة الحالية.
+        prerelease: true
+        make_latest: false
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/prayer-window-1080.png
+          dist/prayer-window-4k.png
+        fail_on_unmatched_files: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

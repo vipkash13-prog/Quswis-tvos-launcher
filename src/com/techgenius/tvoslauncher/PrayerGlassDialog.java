@@ -101,7 +101,7 @@ final class PrayerGlassDialog extends Dialog implements SharedPreferences.OnShar
         TextView close=button("×",27,this::dismiss);
         put(home,close,32,27,48,48);
 
-        String[] labels={"القرآن الكريم","الأذكار\nوالتسبيح","إذاعات القرآن","التقويم الهجري"};
+        String[] labels={"القرآن الكريم","الأذكار والتسبيح","إذاعات القرآن","التقويم الهجري"};
         int[] left={828,575,320,61}, widths={243,238,239,242};
         Runnable[] actions={this::openQuran,this::openDhikr,this::openRadio,this::openCalendar};
         for(int i=0;i<4;i++) {
