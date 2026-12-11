@@ -17,4 +17,6 @@
         android:targetPackage="com.techgenius.tvoslauncher" />
     <instrumentation android:name="com.techgenius.tvoslauncher.MatchChannelsInstrumentation"
         android:targetPackage="com.techgenius.tvoslauncher" />
+    <instrumentation android:name="com.techgenius.tvoslauncher.MatchBigSubscriptionInstrumentation"
+        android:targetPackage="com.techgenius.tvoslauncher" />
 </manifest>

@@ -178,6 +178,48 @@ final class MatchCarriersRules {
         yes(out.get("b").guessed, "the moved one is not sure");
     }
 
+    /** Which sections are a broadcaster's, and where to look for one no section names. */
+    static void theBroadcastersSections() {
+        yes(MatchCarriers.sectionFamilies("STC EXCLUSIVE ᴴᴰ").contains("stctv"), "STC's section");
+        yes(MatchCarriers.sectionFamilies("AR| beIN SPORTS").contains("bein"), "beIN's section");
+        yes(MatchCarriers.sectionFamilies("M: STARZPLAY SPORT").contains("starzplay"), "STARZPLAY's section");
+        yes(MatchCarriers.sectionFamilies("ثمانية الرياضية").contains("thmanyah"), "Thmanyah's section in Arabic");
+        yes(MatchCarriers.sectionFamilies("BEIN OD FILMS").isEmpty() && MatchCarriers.sectionFamilies("MBC Series").isEmpty(), "films and series sections are no broadcaster's");
+        eq(0, MatchCarriers.sectionOrder("KSA| SPORTS"), "a Saudi sports section first");
+        eq(1, MatchCarriers.sectionOrder("UK| SPORTS 7"), "another sports section next");
+        eq(2, MatchCarriers.sectionOrder("AR| GENERAL"), "an Arabic section last");
+        eq(-1, MatchCarriers.sectionOrder("أفلام عربية"), "films never");
+        eq(-1, MatchCarriers.sectionOrder("EN| ENTERTAINMENT 4"), "other sections never");
+    }
+
+    /** Al Qadsiah × Al Fateh, written in Arabic in Thmanyah 2's guide: Thmanyah 2, sure. */
+    static void qadsiahOnThmanyah2() {
+        List<MatchCarriers.Ch> panel = new ArrayList<>();
+        for (int i = 1; i <= 4; i++) { panel.add(ch("t" + i, "KSA| THMANYAH " + i + " HD", "KSA| SPORTS")); panel.add(ch("f" + i, "F: THMANYAH " + i + " SD", "AR| SPORTS")); }
+        MatchCarriers.Match m = new MatchCarriers.Match("q", "دوري روشن السعودي ksa.1", KICK, "pre", "Al Qadsiah", "القادسية", "Al Fateh", "الفتح");
+        MatchCarriers.Options o = MatchCarriers.options(m, panel, guides("t1", on("دوري روشن: الهلال × النصر"), "t2", on("دوري روشن السعودي: القادسية × الفتح"), "t3", on("استوديو ثمانية")), KICK, null);
+        yes(o.sure && !o.guessed, "sure: " + o.trace);
+        eq("t2", o.copies.get(0).id, "Thmanyah 2's best copy");
+        eq("ثمانية ٢", MatchCarriers.shortArabic(o.copies.get(0).name), "the card's channel");
+        MatchCarriers.Options en = MatchCarriers.options(m, panel, guides("f2", on("Roshn League: Al Qadsiah vs Al Fateh")), KICK, null);
+        eq("ثمانية ٢", MatchCarriers.shortArabic(en.copies.get(0).name), "the English guide too: " + en.trace);
+    }
+
+    /** A subscription of 30,000 channels: only the broadcaster's are looked at, quickly. */
+    static void aBigSubscriptionIsQuick() {
+        List<MatchCarriers.Ch> big = new ArrayList<>();
+        for (int s = 0; s < 300; s++) for (int i = 0; i < 100; i++) big.add(ch("b" + s + "_" + i, (s % 3 == 0 ? "UK| SKY SPORTS " : "EN| CHANNEL ") + s + "-" + i + " HD", "SECTION " + s));
+        for (int i = 1; i <= 6; i++) big.add(ch("t" + i, "KSA| THMANYAH " + i + " HD", "KSA| SPORTS"));
+        MatchCarriers.Match m = new MatchCarriers.Match("q", "دوري روشن السعودي ksa.1", KICK, "pre", "Al Qadsiah", "القادسية", "Al Fateh", "الفتح");
+        long t0 = System.nanoTime();
+        List<MatchCarriers.Ch> mine = MatchCarriers.relevant(big, Arrays.asList("thmanyah"));
+        MatchCarriers.Options o = MatchCarriers.options(m, mine, guides("t2", on("القادسية × الفتح")), KICK, null);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        eq(6, mine.size(), "Thmanyah's channels only");
+        eq("t2", o.copies.get(0).id, "Thmanyah 2");
+        yes(ms < 5000, "too slow: " + ms + " ms");
+    }
+
     /** Every check, in order; returns the names that passed. */
     static List<String> runAll() {
         List<String> passed = new ArrayList<>();
@@ -188,7 +230,9 @@ final class MatchCarriersRules {
             {"BROADCASTER_STCTV", (Runnable) MatchCarriersRules::stctv}, {"BROADCASTER_STARZPLAY", (Runnable) MatchCarriersRules::starzplay},
             {"BROADCASTER_MBCACTION", (Runnable) MatchCarriersRules::mbcaction}, {"BROADCASTER_SHAHID", (Runnable) MatchCarriersRules::shahid},
             {"DEAD_AND_SILENT", (Runnable) MatchCarriersRules::aDeadChannelIsLeft}, {"FILMS_AND_PLATFORMS", (Runnable) MatchCarriersRules::aPlatformIsNoChannelAndFilmsAreNoSport},
-            {"ONE_CHANNEL_PER_TIME", (Runnable) MatchCarriersRules::neverOneChannelForTwoMatchesAtOnce}};
+            {"ONE_CHANNEL_PER_TIME", (Runnable) MatchCarriersRules::neverOneChannelForTwoMatchesAtOnce},
+            {"BROADCASTER_SECTIONS", (Runnable) MatchCarriersRules::theBroadcastersSections}, {"QADSIAH_ON_THMANYAH_2", (Runnable) MatchCarriersRules::qadsiahOnThmanyah2},
+            {"BIG_SUBSCRIPTION_QUICK", (Runnable) MatchCarriersRules::aBigSubscriptionIsQuick}};
         for (Object[] c : checks) {
             try { ((Runnable) c[1]).run(); } catch (AssertionError e) { throw new AssertionError(c[0] + ": " + e.getMessage(), e); }
             passed.add((String) c[0]);

@@ -95,7 +95,11 @@ final class MatchCarriers {
 
     /** Superscript and small-capital letters as plain ones («ᴴᴰ» is HD, «ʰᵉᵛᶜ» HEVC): panels decorate names so. */
     static String plain(String name) {
-        String n = Normalizer.normalize(name == null ? "" : name, Normalizer.Form.NFKC);
+        if (name == null) return "";
+        boolean ascii = true;
+        for (int i = 0; i < name.length() && ascii; i++) if (name.charAt(i) >= 0x80) ascii = false;
+        if (ascii) return name;                                    // (most names: nothing to change, no work)
+        String n = Normalizer.normalize(name, Normalizer.Form.NFKC);
         StringBuilder b = new StringBuilder(n.length());
         for (int i = 0; i < n.length(); i++) {
             char c = n.charAt(i);
@@ -131,12 +135,15 @@ final class MatchCarriers {
     static { for (int i = 0; i < FAMILIES.length; i++) FAMILY_PATTERNS[i] = Pattern.compile(FAMILIES[i][1]); }
     private static final String[][] EXTRAS = {{"extra", "\\bx?tra\\b|\\bextra\\b|اكسترا"}, {"max", "\\bmax\\b|ماكس"}, {"premium", "premium|بريميوم"},
         {"news", "\\bnews\\b|اخباري"}, {"plus", "\\bplus\\b|بلس"}};
+    private static final Pattern[] EXTRA_PATTERNS = new Pattern[EXTRAS.length];
+    static { for (int i = 0; i < EXTRAS.length; i++) EXTRA_PATTERNS[i] = Pattern.compile(EXTRAS[i][1]); }
     private static final Pattern DIGITS = Pattern.compile("\\d+");
+    private static final Pattern HARAKAT = Pattern.compile("[\\u064b-\\u065f\\u0640]");
 
-    /** «THMANYAH 1 HD», «SA| Thmanyah Sports 1» and «ثمانية ١» are all «thmanyah1»; "" for a channel of no known network or a film one. */
-    static String aliasKey(String name) {
+    /** Lower case, plain letters, one alef, «ة» as «ه», Arabic and Persian digits as Latin ones. */
+    static String normalized(String name) {
         String n = plain(name).toLowerCase(Locale.ROOT);
-        n = n.replaceAll("[\\u064b-\\u065f\\u0640]", "").replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ة', 'ه').replace('ى', 'ي');
+        n = HARAKAT.matcher(n).replaceAll("").replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ة', 'ه').replace('ى', 'ي');
         StringBuilder b = new StringBuilder(n.length());
         for (int i = 0; i < n.length(); i++) {
             char c = n.charAt(i);
@@ -144,7 +151,25 @@ final class MatchCarriers {
             else if (c >= '۰' && c <= '۹') b.append((char) ('0' + (c - '۰')));
             else b.append(c);
         }
-        n = b.toString();
+        return b.toString();
+    }
+
+    /** aliasKey is asked for the same names again and again: each name is worked out once (a few thousand kept). */
+    private static final Map<String, String> ALIAS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** «THMANYAH 1 HD», «SA| Thmanyah Sports 1» and «ثمانية ١» are all «thmanyah1»; "" for a channel of no known network or a film one. */
+    static String aliasKey(String name) {
+        if (name == null) return "";
+        String known = ALIAS.get(name);
+        if (known != null) return known;
+        String k = aliasKeyOf(name);
+        if (ALIAS.size() > 20000) ALIAS.clear();
+        ALIAS.put(name, k);
+        return k;
+    }
+
+    private static String aliasKeyOf(String name) {
+        String n = normalized(name);
         Matcher w = NUMBER_WORD.matcher(n); StringBuffer sb = new StringBuffer();
         while (w.find()) w.appendReplacement(sb, String.valueOf(Arrays.asList(NUMBER_WORDS).indexOf(w.group(1)) + 1));
         w.appendTail(sb); n = sb.toString();
@@ -153,7 +178,7 @@ final class MatchCarriers {
         for (int i = 0; i < FAMILIES.length; i++) if (FAMILY_PATTERNS[i].matcher(n).find()) { family = FAMILIES[i][0]; break; }
         if (family == null) return "";
         StringBuilder extras = new StringBuilder();
-        for (String[] e : EXTRAS) if (Pattern.compile(e[1]).matcher(n).find()) extras.append(e[0]);
+        for (int i = 0; i < EXTRAS.length; i++) if (EXTRA_PATTERNS[i].matcher(n).find()) extras.append(EXTRAS[i][0]);
         String number = "";
         Matcher d = DIGITS.matcher(n);
         while (d.find()) if (d.group().length() <= 2) { number = d.group().replaceFirst("^0+", ""); break; } // («1080p» or a year is no number)
@@ -274,6 +299,51 @@ final class MatchCarriers {
         return new ArrayList<>();
     }
 
+    /** Only the channels of these networks (by their names, or by their section's name for a channel whose name has none). */
+    static List<Ch> relevant(List<Ch> all, Collection<String> fams) {
+        List<Ch> out = new ArrayList<>();
+        for (Ch c : all) {
+            String k = aliasKey(c.name);
+            if (k.isEmpty() ? fams.contains(catFamily(c)) : fams.contains(trimDigits(k))) out.add(c);
+        }
+        return out;
+    }
+
+    /** Whether the subscription's channels hold any of this network («ثمانية» in a section of another name too). */
+    static boolean hasFamily(String fam, List<Ch> all) {
+        for (Ch c : all) { String k = aliasKey(c.name); if (k.isEmpty() ? fam.equals(catFamily(c)) : fam.equals(trimDigits(k))) return true; }
+        return false;
+    }
+
+    private static final String[][] SECTION_HINTS = {
+        {"thmanyah", "thmanyah|thamanyah|thmanyh|thmanya|thamanya|thamaniya|thmaniya|ثمانيه"}, {"bein", "be ?in|بي ?ان"},
+        {"starzplay", "starz|ستارز"}, {"stctv", "\\bstc\\b|اس ?تي ?سي"}, {"mbcaction", "\\bmbc\\b|ام ?بي ?سي"}, {"shahid", "shahid|شاهد"}};
+    private static final Pattern[] SECTION_PATTERNS = new Pattern[SECTION_HINTS.length];
+    static { for (int i = 0; i < SECTION_HINTS.length; i++) SECTION_PATTERNS[i] = Pattern.compile(SECTION_HINTS[i][1]); }
+    private static final Pattern NOT_SPORT_SECTION = Pattern.compile("\\b(vod|on ?demand|films?|movies?|cinema|series|box ?office|kids|junior)\\b|افلام|مسلسلات|سينما");
+    private static final Pattern SPORT_SECTION = Pattern.compile("sport|\\bssc\\b|رياض|مباريات|\\bmatch|\\bevents?\\b|\\bppv\\b|\\bleague|دوري");
+    private static final Pattern NEAR_SECTION = Pattern.compile("\\bksa\\b|saudi|سعود|\\bsa\\b|\\bar\\b|arab|عرب|خليج|gulf|\\bmena\\b");
+
+    /** The broadcasters a section's name names («STC EXCLUSIVE» → stctv, «AR| beIN SPORTS» → bein); none for films and series. */
+    static Set<String> sectionFamilies(String section) {
+        Set<String> out = new LinkedHashSet<>();
+        String n = normalized(section);
+        if (NOT_SPORT_SECTION.matcher(n).find()) return out;
+        for (int i = 0; i < SECTION_HINTS.length; i++) if (SECTION_PATTERNS[i].matcher(n).find()) out.add(SECTION_HINTS[i][0]);
+        return out;
+    }
+
+    /**
+     * Where else to look for a broadcaster whose name no section carries: 0 a Saudi or Arabic sports section, 1 another
+     * sports section, 2 a Saudi or Arabic section, -1 not at all (films, series, everything else).
+     */
+    static int sectionOrder(String section) {
+        String n = normalized(section);
+        if (NOT_SPORT_SECTION.matcher(n).find()) return -1;
+        boolean sport = SPORT_SECTION.matcher(n).find(), near = NEAR_SECTION.matcher(n).find();
+        return sport && near ? 0 : sport ? 1 : near ? 2 : -1;
+    }
+
     static List<Ch> withoutHeadings(List<Ch> allIn) {
         Set<String> heads = headings(allIn); List<Ch> out = new ArrayList<>();
         for (Ch c : allIn) if (!heads.contains(c.id)) out.add(c);
@@ -380,8 +450,8 @@ final class MatchCarriers {
      * chosen. None does: the first channel that shows nothing else, not sure (guessed).
      */
     static Options options(Match m, List<Ch> allIn, Map<String, List<Prog>> guides, long now, Probe probe) {
-        List<Ch> all = withoutHeadings(allIn);
         List<String> table = forCompetition(m.competition);
+        List<Ch> all = relevant(withoutHeadings(allIn), table);
         LinkedHashMap<String, List<Ch>> keys = new LinkedHashMap<>();
         for (String fam : table) {
             for (Ch c : familyChannels(fam, all)) { String k = aliasKey(c.name); if (!keys.containsKey(k)) keys.put(k, familyCopies(k, all)); }

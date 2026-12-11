@@ -107,7 +107,7 @@ jobs:
         mkdir -p /tmp/quswis-ui/classes /tmp/quswis-ui/dex
         "$BT/aapt2" link -o /tmp/quswis-ui/unsigned.apk -I "$JAR" --manifest tests/prayer-window-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
         DEPS_CP=$(find build/deps -name "*.jar" | tr '\n' ':')
-        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes:$DEPS_CP" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java tests/InfoCardInstrumentation.java tests/BufferingStatusInstrumentation.java tests/MatchCarriersRules.java tests/MatchChannelsInstrumentation.java
+        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes:$DEPS_CP" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java tests/InfoCardInstrumentation.java tests/BufferingStatusInstrumentation.java tests/MatchCarriersRules.java tests/MatchChannelsInstrumentation.java tests/MatchBigSubscriptionInstrumentation.java
         jar cf /tmp/quswis-ui/app-classes.jar -C build/classes .
         "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar $(find build/deps -name "*.jar" -printf "--classpath %p ") --output /tmp/quswis-ui/dex $(find /tmp/quswis-ui/classes -name "*.class")
         (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
@@ -196,6 +196,33 @@ jobs:
           adb logcat -d -v brief -t 5000 > dist/android14-4k-logcat.txt
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/prayer-window-1080.png dist/prayer-window-4k.png
           grep -q PRAYER_UI_OK /tmp/quswis-ui/result-4k.txt
+
+    - name: Test a match press with a big subscription on an emulator with little memory
+      timeout-minutes: 40
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        target: google_apis
+        profile: tv_1080p
+        disable-animations: true
+        heap-size: 128M
+        emulator-options: -no-window -gpu swiftshader_indirect -memory 2048 -noaudio -no-boot-anim -camera-back none -camera-front none
+        script: |
+          adb shell wm size 1920x1080
+          adb install -r dist/Quswis-tvOS-Launcher.apk
+          adb install -r /tmp/quswis-ui/test.apk
+          adb shell getprop dalvik.vm.heapgrowthlimit; adb shell getprop dalvik.vm.heapsize; adb shell cat /proc/meminfo | head -3
+          adb logcat -c
+          timeout 400 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.MatchBigSubscriptionInstrumentation | tee /tmp/quswis-ui/big.txt
+          adb logcat -d -b crash | tail -80 || true
+          adb logcat -d -s Quswis-Match:I Quswis-Match:W | tail -60 || true
+          grep -c "big section" /tmp/fake-xtream.log || true
+          grep -c "big epg" /tmp/fake-xtream.log || true
+          for f in match-big-player match-big-card; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          grep -q MATCH_BIG_OK /tmp/quswis-ui/big.txt
+          if adb logcat -d -b crash | grep -q "com.techgenius.tvoslauncher"; then echo "the app crashed"; exit 1; fi
+          if adb logcat -d | grep -q "ANR in com.techgenius.tvoslauncher"; then echo "the app stopped responding"; exit 1; fi
 
     - name: Upload native window screenshot
       if: always()

@@ -134,6 +134,52 @@ SPORT_GUIDES = {
 }
 DEAD_STREAMS = {"102"}
 
+# Two more accounts («big», and «bigslow» whose guides take 12 seconds) with a big subscription like a real panel's:
+# about 30,000 channels in 211 sections, a big guide for each channel (40 programmes with long descriptions), and a
+# server that takes 0.3 s for each list. Thmanyah's channels sit in «KSA| SPORTS», a section of no broadcaster's
+# name, among 500 channels; Al Qadsiah × Al Fateh is on Thmanyah 2's guide 15 minutes ahead (the match test puts its
+# kickoff 20 minutes ahead), Thmanyah 1 shows another match.
+BIG_ACCOUNTS = ("big", "bigslow")
+BIG_CATEGORIES = [{"category_id": "900", "category_name": "KSA| SPORTS", "parent_id": 0}]
+BIG_CATEGORIES += [{"category_id": str(1000 + i), "category_name": "EN| SPORTS %d" % (i + 1), "parent_id": 0} for i in range(30)]
+BIG_CATEGORIES += [{"category_id": str(2000 + i), "category_name": ("EN| ENTERTAINMENT %d" if i % 2 else "أفلام %d") % (i + 1), "parent_id": 0} for i in range(180)]
+BIG_THMANYAH = [("900001", "KSA| THMANYAH 1 HD"), ("900002", "KSA| THMANYAH 2 HD"), ("900003", "KSA| THMANYAH 3 HD"), ("900004", "KSA| THMANYAH 4 HD")]
+
+
+def big_streams(cat):
+    c = int(cat or 0)
+    if c == 900:
+        rows = BIG_THMANYAH[:2] + [(str(910000 + i), "KSA| SPORT CHANNEL %d HD" % i) for i in range(250)] + BIG_THMANYAH[2:] + \
+            [(str(910300 + i), "KSA| SPORT CHANNEL %d FHD" % i) for i in range(244)]
+    elif 1000 <= c < 1030:
+        rows = [(str(c * 1000 + i), "EN| SKY SPORTS %d-%d HD" % (c - 999, i)) for i in range(400)]
+    elif 2000 <= c < 2180:
+        rows = [(str(c * 1000 + i), "EN| CHANNEL %d-%d" % (c - 1999, i)) for i in range(100)]
+    else:
+        rows = []
+    return [{"num": n + 1, "name": name, "stream_type": "live", "stream_id": int(i), "stream_icon": "http://10.0.2.2:8765/poster/%d.png" % (n % 6),
+             "epg_channel_id": "ch%s.tv" % i, "added": "1700000000", "is_adult": 0, "category_id": str(c), "category_ids": [c],
+             "custom_sid": "", "tv_archive": 0, "direct_source": "", "tv_archive_duration": 0} for n, (i, name) in enumerate(rows)]
+
+
+def big_guide(sid):
+    now = int(time.time())
+    special = {"900001": "دوري روشن السعودي: الهلال × النصر", "900002": "دوري روشن السعودي: القادسية × الفتح"}
+    items = []
+    for k in range(40):
+        start = now - 2 * 3600 + k * 3600
+        title = "برنامج رياضي %d" % k
+        if special.get(sid) and start <= now + 15 * 60 < start + 3600:
+            start, stop = now + 15 * 60, now + 140 * 60
+            title = special[sid]
+        else:
+            stop = start + 3600
+        items.append({"id": str(k), "epg_id": "1", "title": base64.b64encode(title.encode("utf-8")).decode("ascii"), "lang": "ar",
+                      "start": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(start)), "end": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(stop)),
+                      "description": base64.b64encode(("وصف طويل للبرنامج " * 60).encode("utf-8")).decode("ascii"),
+                      "channel_id": "ch%s.tv" % sid, "start_timestamp": str(start), "stop_timestamp": str(stop)})
+    return {"epg_listings": items}
+
 
 def poster(index, width=200, height=300):
     colors = [(32, 92, 160), (160, 60, 40), (40, 140, 90), (150, 120, 30), (110, 50, 150), (30, 120, 140)]
@@ -297,6 +343,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if any(url.path.startswith("/live/%s/secret/" % u) for u in BIG_ACCOUNTS):
+            body = b"\x47" + b"\x00" * 187
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp2t")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if url.path.startswith("/live/sport/secret/"):
             sid = url.path.rsplit("/", 1)[1].split(".")[0]
             if sid in DEAD_STREAMS or not any(sid == i for streams in SPORT_STREAMS.values() for i, _ in streams):
@@ -316,10 +370,35 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if q.get("username") not in (USER, "sport") or q.get("password") != PASSWORD:
+        if q.get("username") not in (USER, "sport") + BIG_ACCOUNTS or q.get("password") != PASSWORD:
             self.send_json({"user_info": {"auth": 0}})
             return
         action = q.get("action", "")
+        if q.get("username") in BIG_ACCOUNTS:
+            if action == "get_live_categories":
+                time.sleep(0.3)
+                self.send_json(BIG_CATEGORIES)
+            elif action == "get_live_streams":
+                time.sleep(0.3)
+                self.log_message("big section %s", q.get("category_id", "all"))
+                if not q.get("category_id"):
+                    rows = []
+                    for cat in BIG_CATEGORIES:
+                        rows += big_streams(cat["category_id"])
+                    self.send_json(rows)
+                else:
+                    self.send_json(big_streams(q.get("category_id", "")))
+            elif action == "get_short_epg":
+                if q.get("username") == "bigslow":
+                    time.sleep(12)
+                self.log_message("big epg %s", q.get("stream_id", ""))
+                try:
+                    self.send_json(big_guide(q.get("stream_id", "")))
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                self.send_json([])
+            return
         if q.get("username") == "sport":
             if action == "get_live_categories":
                 self.send_json(SPORT_CATEGORIES)

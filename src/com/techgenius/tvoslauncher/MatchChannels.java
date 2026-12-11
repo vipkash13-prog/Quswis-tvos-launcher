@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.JsonReader;
 import android.util.JsonToken;
 import android.util.Log;
@@ -20,26 +21,41 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The match center's link to the subscription: each match's broadcasting channel (MatchCarriers' rules) worked out
  * ahead in the background from the broadcasters' channels and their programme guides, refreshed half an hour before
- * the kickoff and at the kickoff. Streams are checked lightly: one channel at a time, only near the kickoff, never
- * when a match is pressed; a server that does not answer never makes a channel dead.
+ * the kickoff and at the kickoff. Only the broadcasters' sections are read (a section that names the broadcaster, else
+ * the sports sections one by one, Saudi and Arabic first, keeping only the six broadcasters' channels, until it is
+ * found), and only their channels' guides. Streams are checked lightly: one channel at a time, only near the kickoff,
+ * never when a match is pressed; a server that does not answer never makes a channel dead. A press opens a channel
+ * within eight seconds whatever the subscription does: its number when the guides say it in time, else the
+ * broadcaster's first channel; any failure is a message, never a closed app.
  */
 final class MatchChannels {
     private MatchChannels() {}
     static final String TAG = "Quswis-Match";
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
+    /** Presses never wait behind the background work (a press while it runs was lost before). */
+    private static final ExecutorService PRESS = Executors.newCachedThreadPool();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** The longest a press waits for its channel. */
+    static final long PRESS_LIMIT = 8000L;
 
+    /** The subscription read so far: its sections ({id, name}), the sections already read, the broadcasters' channels. */
+    private static volatile String accountKey = "";
+    private static volatile long accountAt;
+    private static volatile List<String[]> sections;
+    private static final Set<String> DONE = ConcurrentHashMap.newKeySet();
     private static volatile List<MatchCarriers.Ch> channels = new ArrayList<>();
-    private static volatile String channelsFor = "";
-    private static volatile long channelsAt;
+    private static final Object MERGE = new Object();
     private static final Map<String, List<MatchCarriers.Prog>> GUIDES = new ConcurrentHashMap<>();
-    private static volatile String guidesFor = "";
-    private static volatile long guidesAt;
+    private static final Map<String, Long> GUIDE_AT = new ConcurrentHashMap<>();
     private static final Map<String, MatchCarriers.Options> OPTIONS = new ConcurrentHashMap<>();
+    private static final Map<String, String> PRESSED = new ConcurrentHashMap<>();
+    private static int pressTicket;
     private static final Map<String, Integer> STAGE = new ConcurrentHashMap<>();
     private static volatile long lastRun;
     private static volatile boolean running;
@@ -48,6 +64,10 @@ final class MatchChannels {
     static volatile MatchCarriers.Probe probeForTest;
     /** For the tests: the clock (0: the real one). */
     static volatile long nowForTest;
+
+    /** For the tests: the last press's time to the player (ms; -1 none yet) and what it did. */
+    static volatile long lastPressMillis = -1;
+    static volatile String lastPressNote = "";
 
     static long now() { return nowForTest > 0 ? nowForTest : System.currentTimeMillis(); }
 
@@ -95,7 +115,12 @@ final class MatchChannels {
         return MatchCarriers.name(o.family.isEmpty() ? table.get(0) : o.family);
     }
 
-    static String trace(JSONObject row) { MatchCarriers.Options o = options(row); return o == null ? "" : o.trace; }
+    static String trace(JSONObject row) {
+        MatchCarriers.Match m = match(row);
+        if (m == null) return "";
+        MatchCarriers.Options o = OPTIONS.get(m.key); String p = PRESSED.get(m.key);
+        return (o == null ? "" : o.trace) + (p == null ? "" : (o == null ? "" : " · ") + p);
+    }
 
     // ---------------------------------------------------------------- working every match out ahead
 
@@ -122,7 +147,7 @@ final class MatchChannels {
         WORK.execute(() -> {
             boolean any = false;
             try { any = work(app, list); }
-            catch (Exception e) { Log.w(TAG, "match channels", e); }
+            catch (Throwable e) { Log.w(TAG, "match channels", e); }   // (out of memory too: never a closed app)
             finally { running = false; }
             if (any && changed != null) MAIN.post(changed);
         });
@@ -146,10 +171,9 @@ final class MatchChannels {
         loadOverrides(app);
         XtreamAccount.Credentials account = XtreamAccount.load(app);
         if (account == null) return false;
-        loadChannels(account);
+        fresh(account);
         long now = now();
-        String who = account.server + "|" + account.username;
-        // the broadcasters' guides: all of them every 3 hours; a match's again when it reaches half an hour before and its kickoff
+        // the broadcasters' guides: read once (again after 3 hours); a match's again when it reaches half an hour before and its kickoff
         Set<String> fams = new LinkedHashSet<>(), again = new LinkedHashSet<>(), checkNow = new HashSet<>();
         for (MatchCarriers.Match m : list) {
             List<String> t = MatchCarriers.forCompetition(m.competition);
@@ -160,16 +184,12 @@ final class MatchChannels {
             if (st > 0 && (was == null || st > was)) checkNow.add(m.key);
             STAGE.put(m.key, st);
         }
-        if (!who.equals(guidesFor) || now - guidesAt > 3 * 3600_000L) {
-            Map<String, List<MatchCarriers.Prog>> fresh = fetchGuides(account, guideList(fams));
-            GUIDES.clear(); GUIDES.putAll(fresh); guidesFor = who; guidesAt = now;
-            Log.i(TAG, "guides of " + fresh.size() + " channels for " + MatchCarriers.names(new ArrayList<>(fams)));
-        } else if (!again.isEmpty()) {
-            Map<String, List<MatchCarriers.Prog>> fresh = fetchGuides(account, guideList(again));
-            GUIDES.putAll(fresh);
-            Log.i(TAG, "guides of " + fresh.size() + " channels read again (half an hour before / kickoff) for " + MatchCarriers.names(new ArrayList<>(again)));
-        }
-        List<MatchCarriers.Ch> all = channels;
+        long t0 = SystemClock.uptimeMillis();
+        loadFor(account, fams, System.currentTimeMillis() + 90_000L);
+        int read = guides(account, fams, again, System.currentTimeMillis() + 60_000L);
+        Log.i(TAG, channels.size() + " channels of " + MatchCarriers.names(new ArrayList<>(fams)) + " from " + DONE.size() + " of " +
+            (sections == null ? 0 : sections.size()) + " sections, " + read + " guides read, in " + (SystemClock.uptimeMillis() - t0) + " ms");
+        List<MatchCarriers.Ch> all = MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), fams);
         MatchCarriers.Probe probe = probeForTest != null ? probeForTest : c -> alive(account, c);
         Map<String, MatchCarriers.Options> out = new HashMap<>();
         for (MatchCarriers.Match m : list) {
@@ -196,29 +216,18 @@ final class MatchChannels {
         return x.equals(y) && a.guessed == b.guessed;
     }
 
-    /** Each broadcaster's channels, a channel's two best copies, at most 120. */
-    private static List<MatchCarriers.Ch> guideList(Set<String> fams) {
-        List<MatchCarriers.Ch> all = MatchCarriers.withoutHeadings(channels), out = new ArrayList<>();
-        Map<String, List<MatchCarriers.Ch>> byKey = new LinkedHashMap<>();
-        for (MatchCarriers.Ch c : all) {
-            String fam = MatchCarriers.family(c.name);
-            if (fam.isEmpty()) fam = MatchCarriers.catFamily(c);
-            if (!fams.contains(fam)) continue;
-            String k = MatchCarriers.aliasKey(c.name); if (k.isEmpty()) k = "#" + c.id;
-            List<MatchCarriers.Ch> l = byKey.get(k); if (l == null) byKey.put(k, l = new ArrayList<>()); l.add(c);
-        }
-        for (List<MatchCarriers.Ch> l : byKey.values()) {
-            l.sort((a, b) -> Long.compare(MatchCarriers.copyOrder(a), MatchCarriers.copyOrder(b)));
-            for (int i = 0; i < Math.min(2, l.size()); i++) out.add(l.get(i));
-            if (out.size() >= 120) break;
-        }
-        return out;
-    }
-
-    // ---------------------------------------------------------------- the subscription
+    // ---------------------------------------------------------------- the subscription: the broadcasters' sections only
 
     private static final java.util.regex.Pattern ADULT = java.util.regex.Pattern.compile("(?i)adult|xxx|\\+ ?18|18 ?\\+|porn|\\bsex|للكبار|إباحي|اباحي");
-    private static final java.util.regex.Pattern SPORT_SECTION = java.util.regex.Pattern.compile("(?i)stc|starz|sport|ssc|bein|be in|رياض|بي ان|مباريات|thmanyah|ثمانية|mbc|shahid|شاهد");
+
+    /** Another account, or six hours on: everything is read again. */
+    private static synchronized void fresh(XtreamAccount.Credentials a) {
+        String who = a.server + "|" + a.username;
+        if (who.equals(accountKey) && System.currentTimeMillis() - accountAt < 6 * 3600_000L) return;
+        if (!who.equals(accountKey)) { OPTIONS.clear(); STAGE.clear(); PRESSED.clear(); }
+        sections = null; DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear();
+        accountKey = who; accountAt = System.currentTimeMillis();
+    }
 
     private static String enc(String s) throws Exception { return URLEncoder.encode(s, "UTF-8").replace("+", "%20"); }
     private static String api(XtreamAccount.Credentials a, String action) throws Exception {
@@ -226,9 +235,16 @@ final class MatchChannels {
     }
     private static HttpURLConnection open(String url, int connect, int read) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(connect); c.setReadTimeout(read); c.setRequestProperty("User-Agent", "Quswis-LiveTV/1.0");
+        c.setConnectTimeout(Math.max(1, connect)); c.setReadTimeout(Math.max(1, read)); c.setRequestProperty("User-Agent", "Quswis-LiveTV/1.0");
         return c;
     }
+    /** A request that never outlives [deadline]. */
+    private static HttpURLConnection open(String url, long deadline) throws Exception {
+        long left = deadline - System.currentTimeMillis();
+        if (left <= 0) throw new IOException("out of time");
+        return open(url, (int) Math.min(8000, left), (int) Math.min(15000, left));
+    }
+    private static void inTime(long deadline) throws IOException { if (System.currentTimeMillis() > deadline) throw new IOException("out of time"); }
     private static String value(JsonReader r) throws IOException {
         JsonToken t = r.peek();
         if (t == JsonToken.NULL) { r.nextNull(); return ""; }
@@ -237,78 +253,198 @@ final class MatchChannels {
         r.skipValue(); return "";
     }
 
-    /** The sports sections' channels (and MBC / Shahid's), section by section; adult ones never; kept 6 hours. */
-    static void loadChannels(XtreamAccount.Credentials a) throws Exception {
-        String who = a.server + "|" + a.username;
-        if (who.equals(channelsFor) && now() - channelsAt < 6 * 3600_000L && !channels.isEmpty()) return;
-        Map<String, String> sections = new LinkedHashMap<>();
-        HttpURLConnection c = open(api(a, "get_live_categories"), 15000, 30000);
+    /** The subscription's sections ({id, name}), adult ones never; read once. */
+    private static List<String[]> sections(XtreamAccount.Credentials a, long deadline) throws Exception {
+        List<String[]> known = sections;
+        if (known != null) return known;
+        List<String[]> out = new ArrayList<>();
+        HttpURLConnection c = open(api(a, "get_live_categories"), deadline);
         try (JsonReader r = new JsonReader(new InputStreamReader(new BufferedInputStream(c.getInputStream()), "UTF-8"))) {
             r.setLenient(true);
             if (r.peek() != JsonToken.BEGIN_ARRAY) throw new IOException("categories: not a list");
             r.beginArray();
             while (r.hasNext()) {
+                inTime(deadline);
                 if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue; }
                 String id = "", name = "";
                 r.beginObject();
                 while (r.hasNext()) { String k = r.nextName(); if (k.equals("category_id")) id = value(r); else if (k.equals("category_name")) name = value(r); else r.skipValue(); }
                 r.endObject();
-                if (!id.isEmpty() && !ADULT.matcher(name).find() && SPORT_SECTION.matcher(MatchCarriers.plain(name)).find()) sections.put(id, name);
+                if (!id.isEmpty() && !ADULT.matcher(name).find()) out.add(new String[]{id, name});
             }
             r.endArray();
         } finally { c.disconnect(); }
-        List<MatchCarriers.Ch> out = new ArrayList<>();
-        for (Map.Entry<String, String> s : sections.entrySet()) {
-            HttpURLConnection sc = open(api(a, "get_live_streams&category_id=" + enc(s.getKey())), 15000, 30000);
-            try (JsonReader r = new JsonReader(new InputStreamReader(new BufferedInputStream(sc.getInputStream()), "UTF-8"))) {
-                r.setLenient(true);
-                if (r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); continue; }
-                r.beginArray();
-                while (r.hasNext()) {
-                    if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue; }
-                    String id = "", name = "", cat = "";
-                    r.beginObject();
-                    while (r.hasNext()) { String k = r.nextName(); if (k.equals("stream_id")) id = value(r); else if (k.equals("name")) name = value(r); else if (k.equals("category_id")) cat = value(r); else r.skipValue(); }
-                    r.endObject();
-                    if (!cat.isEmpty() && !cat.equals(s.getKey())) continue;
-                    if (id.isEmpty() || name.trim().isEmpty() || ADULT.matcher(name).find()) continue;
-                    out.add(new MatchCarriers.Ch(id, name.trim(), s.getValue()));
-                }
-                r.endArray();
-            } catch (Exception e) { Log.w(TAG, "section " + s.getValue(), e); }
-            finally { sc.disconnect(); }
-        }
-        channels = out; channelsFor = who; channelsAt = now();
-        Log.i(TAG, out.size() + " channels in " + sections.size() + " sports sections");
+        sections = out;
+        return out;
     }
 
-    /** The next programmes of [list] (three requests at a time); titles are Base64 on most panels. */
-    private static Map<String, List<MatchCarriers.Prog>> fetchGuides(XtreamAccount.Credentials a, List<MatchCarriers.Ch> list) {
-        Map<String, List<MatchCarriers.Prog>> fresh = new ConcurrentHashMap<>();
-        ExecutorService pool = Executors.newFixedThreadPool(3);
+    /** The broadcasters (of the six) not found yet among the channels read. */
+    private static List<String> missing(Collection<String> fams) {
+        List<String> out = new ArrayList<>(); List<MatchCarriers.Ch> all = channels;
+        for (String f : fams) if (!MatchCarriers.hasFamily(f, all)) out.add(f);
+        return out;
+    }
+
+    /**
+     * Reads only what [fams] need: first the sections that name a missing broadcaster (all their channels), then the
+     * sports sections, Saudi and Arabic first (only the six broadcasters' channels kept), three at a time, stopping as
+     * soon as every broadcaster is found or at [deadline].
+     */
+    static void loadFor(XtreamAccount.Credentials a, Collection<String> fams, long deadline) throws Exception {
+        List<String> missing = missing(fams);
+        if (missing.isEmpty()) return;
+        List<String[]> secs = sections(a, deadline);
+        List<String[]> named = new ArrayList<>(), rest = new ArrayList<>();
+        for (String[] s : secs) {
+            if (DONE.contains(s[0])) continue;
+            Set<String> f = MatchCarriers.sectionFamilies(s[1]);
+            boolean mine = false; for (String x : missing) if (f.contains(x)) { mine = true; break; }
+            if (mine) named.add(s); else if (MatchCarriers.sectionOrder(s[1]) >= 0) rest.add(s);
+        }
+        named.sort(Comparator.comparingInt(s -> { int o = MatchCarriers.sectionOrder(s[1]); return o == 0 || o == 2 ? 0 : 1; }));
+        rest.sort(Comparator.comparingInt(s -> MatchCarriers.sectionOrder(s[1])));
+        List<String[]> queue = new ArrayList<>(named); queue.addAll(rest);
+        Set<String> keepAll = new HashSet<>(); for (String[] s : named) keepAll.add(s[0]);
+        for (int i = 0; i < queue.size() && !missing.isEmpty() && System.currentTimeMillis() < deadline; i += 3) {
+            readSections(a, queue.subList(i, Math.min(i + 3, queue.size())), keepAll, deadline);
+            missing = missing(fams);
+        }
+        if (!missing.isEmpty()) Log.i(TAG, "not found: " + MatchCarriers.names(missing) + " (" + DONE.size() + " of " + secs.size() + " sections read)");
+    }
+
+    private static void readSections(XtreamAccount.Credentials a, List<String[]> batch, Set<String> keepAll, long deadline) {
+        ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, batch.size()));
+        try {
+            List<Future<List<MatchCarriers.Ch>>> jobs = new ArrayList<>();
+            for (String[] s : batch) jobs.add(pool.submit(() -> readSection(a, s[0], s[1], keepAll.contains(s[0]), deadline)));
+            for (int i = 0; i < jobs.size(); i++) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) break;
+                try { merge(jobs.get(i).get(left, TimeUnit.MILLISECONDS)); DONE.add(batch.get(i)[0]); }
+                catch (Throwable e) { Log.w(TAG, "section " + batch.get(i)[1] + ": " + e); }
+            }
+        } finally { pool.shutdownNow(); }
+    }
+
+    private static void merge(List<MatchCarriers.Ch> found) {
+        if (found.isEmpty()) return;
+        synchronized (MERGE) {
+            List<MatchCarriers.Ch> now = new ArrayList<>(channels); Set<String> ids = new HashSet<>();
+            for (MatchCarriers.Ch c : now) ids.add(c.id);
+            for (MatchCarriers.Ch c : found) if (ids.add(c.id)) now.add(c);
+            channels = now;
+        }
+    }
+
+    /** The six broadcasters' names, cheaply, before the full rules look at a name. */
+    private static final java.util.regex.Pattern MAYBE = java.util.regex.Pattern.compile(
+        "(?i)th?a?ma?n|thmn|ثمان|be ?in|بي ?[اإ]ن|starz|ستارز|\\bstc|[اإ]س ?تي ?سي|mbc|[اإ]م ?بي ?سي|shahid|شاهد|[^\\x00-\\x7f\\u0600-\\u06ff]");
+
+    /** One section's channels (all of them, or only the six broadcasters'), streamed: a big section never sits in memory. */
+    private static List<MatchCarriers.Ch> readSection(XtreamAccount.Credentials a, String id, String name, boolean all, long deadline) throws Exception {
+        List<MatchCarriers.Ch> out = new ArrayList<>();
+        HttpURLConnection sc = open(api(a, "get_live_streams&category_id=" + enc(id)), deadline);
+        try (JsonReader r = new JsonReader(new InputStreamReader(new BufferedInputStream(sc.getInputStream()), "UTF-8"))) {
+            r.setLenient(true);
+            if (r.peek() != JsonToken.BEGIN_ARRAY) return out;
+            r.beginArray();
+            while (r.hasNext()) {
+                inTime(deadline);
+                if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue; }
+                String sid = "", n = "", cat = "";
+                r.beginObject();
+                while (r.hasNext()) { String k = r.nextName(); if (k.equals("stream_id")) sid = value(r); else if (k.equals("name")) n = value(r); else if (k.equals("category_id")) cat = value(r); else r.skipValue(); }
+                r.endObject();
+                if (!cat.isEmpty() && !cat.equals(id)) continue;
+                n = n.trim();
+                if (sid.isEmpty() || n.isEmpty() || ADULT.matcher(n).find()) continue;
+                if (!all) {
+                    if (!MAYBE.matcher(n).find()) continue;
+                    String k = MatchCarriers.aliasKey(n); boolean ours = false;
+                    for (String f : MatchCarriers.IDS) if (k.startsWith(f)) { ours = true; break; }
+                    if (!ours) continue;
+                }
+                out.add(new MatchCarriers.Ch(sid, n, name));
+            }
+            r.endArray();
+        } finally { sc.disconnect(); }
+        return out;
+    }
+
+    /** Each broadcaster's channels, a channel's two best copies, at most 80. */
+    private static List<MatchCarriers.Ch> guideList(Collection<String> fams) {
+        List<MatchCarriers.Ch> all = MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), fams), out = new ArrayList<>();
+        Map<String, List<MatchCarriers.Ch>> byKey = new LinkedHashMap<>();
+        for (MatchCarriers.Ch c : all) {
+            String k = MatchCarriers.aliasKey(c.name); if (k.isEmpty()) k = "#" + c.id;
+            List<MatchCarriers.Ch> l = byKey.get(k); if (l == null) byKey.put(k, l = new ArrayList<>()); l.add(c);
+        }
+        for (List<MatchCarriers.Ch> l : byKey.values()) {
+            l.sort((x, y) -> Long.compare(MatchCarriers.copyOrder(x), MatchCarriers.copyOrder(y)));
+            for (int i = 0; i < Math.min(2, l.size()); i++) out.add(l.get(i));
+            if (out.size() >= 80) break;
+        }
+        return out;
+    }
+
+    /**
+     * The guides of [fams]' channels not read yet (or read over 3 hours ago; [again]'s read anew), four at a time,
+     * until [deadline]; returns how many were read.
+     */
+    private static int guides(XtreamAccount.Credentials a, Collection<String> fams, Collection<String> again, long deadline) {
+        List<MatchCarriers.Ch> need = new ArrayList<>();
+        Set<String> anew = new HashSet<>(again);
+        long now = System.currentTimeMillis();
+        for (MatchCarriers.Ch c : guideList(fams)) {
+            Long at = GUIDE_AT.get(c.id);
+            boolean renew = !anew.isEmpty() && anew.contains(MatchCarriers.family(c.name).isEmpty() ? MatchCarriers.catFamily(c) : MatchCarriers.family(c.name));
+            if (at == null || now - at > 3 * 3600_000L || renew) need.add(c);
+        }
+        if (need.isEmpty()) return 0;
+        int[] read = {0};
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, need.size()));
         try {
             List<Future<?>> jobs = new ArrayList<>();
-            for (MatchCarriers.Ch ch : list) jobs.add(pool.submit(() -> {
+            for (MatchCarriers.Ch ch : need) jobs.add(pool.submit(() -> {
                 try {
-                    HttpURLConnection c = open(api(a, "get_short_epg&stream_id=" + enc(ch.id) + "&limit=12"), 8000, 15000);
-                    String body;
-                    try (InputStream in = c.getInputStream()) { ByteArrayOutputStream b = new ByteArrayOutputStream(); byte[] buf = new byte[8192]; int n; while ((n = in.read(buf)) > 0) b.write(buf, 0, n); body = b.toString("UTF-8"); }
-                    finally { c.disconnect(); }
-                    JSONArray items = new JSONObject(body).optJSONArray("epg_listings");
-                    if (items == null) return;
-                    List<MatchCarriers.Prog> ps = new ArrayList<>();
-                    for (int i = 0; i < items.length(); i++) {
-                        JSONObject o = items.optJSONObject(i); if (o == null) continue;
-                        long start, stop;
-                        try { start = Long.parseLong(o.optString("start_timestamp")) * 1000; stop = Long.parseLong(o.optString("stop_timestamp")) * 1000; } catch (Exception e) { continue; }
-                        ps.add(new MatchCarriers.Prog(decode(o.optString("title")), start, stop));
-                    }
-                    fresh.put(ch.id, ps);
-                } catch (Exception ignored) { }
+                    List<MatchCarriers.Prog> ps = readGuide(a, ch.id, deadline);
+                    GUIDES.put(ch.id, ps); GUIDE_AT.put(ch.id, System.currentTimeMillis());
+                    synchronized (read) { read[0]++; }
+                } catch (Throwable ignored) { }
             }));
-            for (Future<?> j : jobs) try { j.get(30, TimeUnit.SECONDS); } catch (Exception ignored) { }
+            for (Future<?> j : jobs) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) break;
+                try { j.get(left, TimeUnit.MILLISECONDS); } catch (Throwable ignored) { }
+            }
         } finally { pool.shutdownNow(); }
-        return fresh;
+        synchronized (read) { return read[0]; }
+    }
+
+    /** A channel's next programmes, streamed (a guide of any size; titles are Base64 on most panels), at most 60. */
+    private static List<MatchCarriers.Prog> readGuide(XtreamAccount.Credentials a, String id, long deadline) throws Exception {
+        List<MatchCarriers.Prog> ps = new ArrayList<>();
+        HttpURLConnection c = open(api(a, "get_short_epg&stream_id=" + enc(id) + "&limit=12"), deadline);
+        try (JsonReader r = new JsonReader(new InputStreamReader(new BufferedInputStream(c.getInputStream()), "UTF-8"))) {
+            r.setLenient(true);
+            if (r.peek() != JsonToken.BEGIN_OBJECT) return ps;
+            r.beginObject();
+            while (r.hasNext()) {
+                if (!r.nextName().equals("epg_listings") || r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); continue; }
+                r.beginArray();
+                while (r.hasNext()) {
+                    inTime(deadline);
+                    if (r.peek() != JsonToken.BEGIN_OBJECT || ps.size() >= 60) { r.skipValue(); continue; }
+                    String title = "", start = "", stop = "";
+                    r.beginObject();
+                    while (r.hasNext()) { String k = r.nextName(); if (k.equals("title")) title = value(r); else if (k.equals("start_timestamp")) start = value(r); else if (k.equals("stop_timestamp")) stop = value(r); else r.skipValue(); }
+                    r.endObject();
+                    try { ps.add(new MatchCarriers.Prog(decode(title), Long.parseLong(start) * 1000, Long.parseLong(stop) * 1000)); } catch (NumberFormatException ignored) { }
+                }
+                r.endArray();
+            }
+        } finally { c.disconnect(); }
+        return ps;
     }
 
     static String decode(String s) {
@@ -348,59 +484,129 @@ final class MatchChannels {
         return c;
     }
 
-    /**
-     * Opens the match's channel in the center's player at once (nothing is checked or downloaded on the press). Not
-     * sure of the number: the broadcaster's first channel, and Up and Down in the player go through its channels.
-     */
-    static void open(MainActivity host, JSONObject row) {
-        Context app = host.getApplicationContext();
-        MatchCarriers.Match m = match(row);
-        if (m == null) return;
-        if (!XtreamAccount.has(app)) { toast(host, "أضف حساب الاشتراك من إعدادات مركز البث المباشر لفتح قنوات المباريات."); return; }
-        loadOverrides(app);
-        List<String> table = MatchCarriers.forCompetition(m.competition);
-        if (table.isEmpty()) { toast(host, "هذه البطولة ليست في جدول الناقلين؛ يمكنك إضافتها من إعدادات مركز البث المباشر."); return; }
-        List<MatchCarriers.Ch> all = channels;
-        if (all.isEmpty()) {
-            toast(host, "جارٍ تجهيز قنوات " + MatchCarriers.name(table.get(0)) + " من اشتراكك…");
-            List<JSONObject> one = new ArrayList<>(); one.add(row);
-            lastRun = 0; prepare(host, one, () -> { if (!channels.isEmpty()) open(host, row); });
-            return;
+    /** What a press opens: the broadcaster's channels for Up and Down, the one to start on; or a message. */
+    private static final class Plan {
+        final List<LiveTvData.Channel> list; final int index; final String chosen, note, error; final boolean sure;
+        Plan(List<LiveTvData.Channel> list, int index, String chosen, boolean sure, String note, String error) {
+            this.list = list; this.index = index; this.chosen = chosen; this.sure = sure; this.note = note; this.error = error;
         }
+        static Plan error(String message) { return new Plan(null, 0, "", false, "", message); }
+    }
+
+    private static Plan plan(XtreamAccount.Credentials a, MatchCarriers.Match m, List<MatchCarriers.Ch> copies, String fam, List<MatchCarriers.Ch> mine, boolean sure, String note) throws Exception {
+        String f = MatchCarriers.family(copies.get(0).name);
+        if (f.isEmpty()) f = fam;
+        List<MatchCarriers.Ch> sisters = MatchCarriers.familyChannels(f, mine);
+        List<LiveTvData.Channel> list = new ArrayList<>(); int index = 0; boolean found = false;
+        String chosenKey = MatchCarriers.aliasKey(copies.get(0).name);
+        for (MatchCarriers.Ch s : sisters) {
+            String k = MatchCarriers.aliasKey(s.name);
+            if (k.equals(chosenKey)) { index = list.size(); list.add(toChannel(a, copies)); found = true; }
+            else list.add(toChannel(a, MatchCarriers.familyCopies(k, mine)));
+        }
+        if (!found) { list.add(0, toChannel(a, copies)); index = 0; }
+        return new Plan(list, index, copies.get(0).name, sure, note, null);
+    }
+
+    /** The press's work, off the main thread: the broadcasters' channels by 5.5 s, their guides by 7 s; [early] what to open if late. */
+    private static Plan work(Context app, MatchCarriers.Match m, List<String> table, long wallStart, AtomicReference<Plan> early) throws Exception {
+        XtreamAccount.Credentials a = XtreamAccount.load(app);
+        if (a == null) return Plan.error("أضف حساب الاشتراك من إعدادات مركز البث المباشر لفتح قنوات المباريات.");
+        fresh(a);
+        try { loadFor(a, table, wallStart + 5500); }
+        catch (Exception e) { Log.w(TAG, "press: sections " + e); if (channels.isEmpty()) return Plan.error("تعذّر الوصول إلى أقسام اشتراكك: " + e.getMessage()); }
+        List<MatchCarriers.Ch> mine = MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), table);
+        String who = MatchCarriers.names(table);
+        if (mine.isEmpty()) return Plan.error(System.currentTimeMillis() >= wallStart + 5500
+            ? "لم يرسل اشتراكك قنوات " + who + " في الوقت؛ جرّب مرة ثانية بعد قليل."
+            : "لا توجد قنوات " + who + " في أقسام الرياضة في اشتراكك.");
+        List<MatchCarriers.Ch> first = MatchCarriers.nearest(table, mine);
+        if (!first.isEmpty()) early.set(plan(a, m, first, table.get(0), mine, false, "أول قناة للناقل (لم يصل الدليل خلال ٨ ثوانٍ)"));
         MatchCarriers.Options o = OPTIONS.get(m.key);
-        if (o == null) o = MatchCarriers.options(m, all, GUIDES, now(), null);   // (from what is already read: no network on a press)
+        if (o == null || o.copies.isEmpty() && !"rejected".equals(o.source)) {
+            int read = guides(a, table, Collections.<String>emptyList(), wallStart + 7000);
+            o = MatchCarriers.options(m, mine, GUIDES, now(), null);   // (no stream is checked on a press)
+            OPTIONS.putIfAbsent(m.key, o);
+            Log.i(TAG, "press " + m.key + ": " + mine.size() + " channels of " + who + ", " + read + " guides read now");
+        }
         List<MatchCarriers.Ch> copies = o.copies;
         if (copies.isEmpty()) {
-            if ("rejected".equals(o.source)) { toast(host, "كل قنوات " + MatchCarriers.names(table) + " في اشتراكك تعرض غير هذه المباراة الآن."); Log.i(TAG, m.key + " " + o.trace); return; }
-            copies = MatchCarriers.nearest(table, all);
-            if (copies.isEmpty()) { toast(host, "لا توجد قنوات " + MatchCarriers.names(table) + " في اشتراكك."); return; }
+            if ("rejected".equals(o.source)) { Log.i(TAG, m.key + " " + o.trace); return Plan.error("كل قنوات " + who + " في اشتراكك تعرض غير هذه المباراة الآن."); }
+            copies = first;
+            if (copies.isEmpty()) return Plan.error("لا توجد قنوات " + who + " في اشتراكك.");
         }
+        return plan(a, m, copies, o.family.isEmpty() ? table.get(0) : o.family, mine, o.sure && !o.guessed, o.trace);
+    }
+
+    /**
+     * Opens the match's channel in the center's player within eight seconds (nothing heavy on the main thread; no
+     * stream checked on a press). Not sure of the number: the broadcaster's first channel, and Up and Down in the
+     * player go through its channels. Anything that fails is a message.
+     */
+    static void open(MainActivity host, JSONObject row) {
         try {
-            XtreamAccount.Credentials a = XtreamAccount.load(app);
-            String fam = MatchCarriers.family(copies.get(0).name);
-            if (fam.isEmpty()) fam = o.family;
-            List<MatchCarriers.Ch> sisters = MatchCarriers.familyChannels(fam, MatchCarriers.withoutHeadings(all));
-            List<LiveTvData.Channel> list = new ArrayList<>(); int index = 0;
-            String chosenKey = MatchCarriers.aliasKey(copies.get(0).name);
-            boolean found = false;
-            for (MatchCarriers.Ch s : sisters) {
-                String k = MatchCarriers.aliasKey(s.name);
-                if (k.equals(chosenKey)) { index = list.size(); list.add(toChannel(a, copies)); found = true; }
-                else list.add(toChannel(a, MatchCarriers.familyCopies(k, MatchCarriers.withoutHeadings(all))));
+            Context app = host.getApplicationContext();
+            MatchCarriers.Match m = match(row);
+            if (m == null) return;
+            if (!XtreamAccount.has(app)) { toast(host, "أضف حساب الاشتراك من إعدادات مركز البث المباشر لفتح قنوات المباريات."); return; }
+            loadOverrides(app);
+            List<String> table = MatchCarriers.forCompetition(m.competition);
+            if (table.isEmpty()) { toast(host, "هذه البطولة ليست في جدول الناقلين؛ يمكنك إضافتها من إعدادات مركز البث المباشر."); return; }
+            final int ticket = ++pressTicket;
+            final long started = SystemClock.uptimeMillis(), wallStart = System.currentTimeMillis();
+            final String who = MatchCarriers.names(table);
+            final AtomicBoolean shown = new AtomicBoolean();
+            final AtomicReference<Plan> early = new AtomicReference<>();
+            toast(host, "جارٍ فتح قناة المباراة على " + who + "…");
+            PRESS.execute(() -> {
+                Plan p;
+                try { p = work(app, m, table, wallStart, early); }
+                catch (Throwable e) { Log.w(TAG, "press " + m.key, e); p = early.get() != null ? early.get() : Plan.error("تعذّر تجهيز قناة المباراة: " + e); }
+                Plan done = p;
+                MAIN.post(() -> deliver(host, m, ticket, shown, done, started));
+            });
+            MAIN.postDelayed(() -> {
+                Plan e = early.get();
+                deliver(host, m, ticket, shown, e != null ? e : Plan.error("لم يرسل اشتراكك قنوات " + who + " خلال ٨ ثوانٍ؛ جرّب مرة ثانية بعد قليل."), started);
+            }, PRESS_LIMIT);
+        } catch (Throwable e) {
+            Log.w(TAG, "press", e);
+            toast(host, "تعذّر فتح قناة المباراة: " + e);
+        }
+    }
+
+    private static void deliver(MainActivity host, MatchCarriers.Match m, int ticket, AtomicBoolean shown, Plan p, long started) {
+        if (ticket != pressTicket || shown.getAndSet(true)) return;
+        long ms = SystemClock.uptimeMillis() - started;
+        try {
+            if (host.isFinishing() || host.isDestroyed()) return;
+            if (p.error != null) {
+                lastPressMillis = ms; lastPressNote = "error: " + p.error;
+                PRESSED.put(m.key, "آخر ضغطة: " + p.error);
+                Log.i(TAG, "press " + m.key + " — " + p.error + " (" + ms + " ms)");
+                toast(host, p.error);
+                return;
             }
-            if (!found) { list.add(0, toChannel(a, copies)); index = 0; }
             String title = MatchCenterData.teamName(m.homeEn) + " × " + MatchCenterData.teamName(m.awayEn);
-            Log.i(TAG, "open " + m.key + " → " + copies.get(0).name + (o.guessed || !o.sure ? " (غير مؤكدة، الأعلى والأسفل بين قنوات " + MatchCarriers.name(fam) + ")" : "") + " — " + o.trace);
+            String said = "آخر ضغطة: فُتحت " + MatchCarriers.shortArabic(p.chosen) + " خلال " + String.format(Locale.US, "%.1f", ms / 1000.0) + " ث" + (p.sure ? " (مؤكدة بالدليل)" : " (غير مؤكدة)");
+            PRESSED.put(m.key, said);
+            lastPressMillis = ms; lastPressNote = p.chosen + (p.sure ? " sure" : " unsure");
+            Log.i(TAG, "open " + m.key + " → " + p.chosen + " in " + ms + " ms" + (p.sure ? "" : " (غير مؤكدة، الأعلى والأسفل بين قنوات الناقل)") + " — " + p.note);
             if (host.liveTvDialog == null) LiveTvDialog.open(host, host.getWindow().getDecorView());
-            if (host.liveTvDialog != null) host.liveTvDialog.playMatch(list, index, title);
-        } catch (Exception e) {
+            if (host.liveTvDialog != null) host.liveTvDialog.playMatch(p.list, p.index, title);
+        } catch (Throwable e) {
             Log.w(TAG, "open " + m.key, e);
+            lastPressMillis = ms; lastPressNote = "error: " + e;
             toast(host, "تعذّر فتح قناة المباراة: " + e.getMessage());
         }
     }
 
-    private static void toast(Context c, String text) { Toast.makeText(c, text, Toast.LENGTH_LONG).show(); }
+    private static void toast(Context c, String text) { try { Toast.makeText(c, text, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) { } }
 
     /** For the tests: forget everything read. */
-    static void resetForTest() { channels = new ArrayList<>(); channelsFor = ""; channelsAt = 0; GUIDES.clear(); guidesFor = ""; guidesAt = 0; OPTIONS.clear(); STAGE.clear(); lastRun = 0; running = false; }
+    static void resetForTest() {
+        synchronized (MatchChannels.class) { accountKey = ""; accountAt = 0; sections = null; }
+        DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear(); OPTIONS.clear(); STAGE.clear(); PRESSED.clear();
+        lastRun = 0; running = false; lastPressMillis = -1; lastPressNote = "";
+    }
 }
