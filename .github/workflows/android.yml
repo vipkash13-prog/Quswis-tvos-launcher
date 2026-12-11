@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab" ]
   workflow_dispatch:
 
 permissions:
@@ -106,7 +106,7 @@ jobs:
         BT="$SDK/build-tools/34.0.0"
         mkdir -p /tmp/quswis-ui/classes /tmp/quswis-ui/dex
         "$BT/aapt2" link -o /tmp/quswis-ui/unsigned.apk -I "$JAR" --manifest tests/prayer-window-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
-        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java
+        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java
         jar cf /tmp/quswis-ui/app-classes.jar -C build/classes .
         "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar --output /tmp/quswis-ui/dex $(find /tmp/quswis-ui/classes -name "*.class")
         (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
@@ -121,7 +121,7 @@ jobs:
         curl -sf "http://127.0.0.1:8765/player_api.php?username=tester&password=secret&action=get_live_categories"
 
     - name: Test remote navigation on Android 14 and capture window
-      timeout-minutes: 22
+      timeout-minutes: 30
       uses: reactivecircus/android-emulator-runner@v2
       with:
         api-level: 34
@@ -144,6 +144,12 @@ jobs:
           for f in live-tab-categories live-tab-channels live-tab-large live-tab-error; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q LIVE_TAB_OK /tmp/quswis-ui/live.txt
           adb shell am force-stop com.techgenius.tvoslauncher
+          timeout 360 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.MoviesTabInstrumentation | tee /tmp/quswis-ui/movies.txt
+          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
+          for f in movies-tab-categories movies-tab-films movies-tab-large; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          grep -q MOVIES_TAB_OK /tmp/quswis-ui/movies.txt
+          grep -q "GET /movie/tester/secret/5000.mp4" /tmp/fake-xtream.log
+          adb shell am force-stop com.techgenius.tvoslauncher
           adb shell wm size 3840x2160
           adb shell wm density 320
           adb logcat -c
@@ -163,6 +169,7 @@ jobs:
           dist/prayer-window-4k.png
           dist/android14-4k-logcat.txt
           dist/live-tab-*.png
+          dist/movies-tab-*.png
         if-no-files-found: error
 
     - name: Upload APK artifact
@@ -271,6 +278,27 @@ jobs:
           dist/live-tab-channels.png
           dist/live-tab-large.png
           dist/live-tab-error.png
+        fail_on_unmatched_files: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Publish films tab test APK as a direct download
+      if: github.ref == 'refs/heads/feature/movies-tab'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: movies-tab-test
+        target_commitish: ${{ github.sha }}
+        name: تجربة - تبويب الأفلام من حساب الاشتراك
+        body: |
+          نسخة تجربة: تبويب «الأفلام» مكان «الأفلام والمسلسلات الآسيوية المدبلجة»، يعرض أقسام أفلام اشتراكك ثم أفلام كل قسم بصورها على دفعات، وتنفتح في المشغّل.
+          الإباحي مخفي دائمًا. موقعة بالمفتاح الرسمي ونفس الرقم 1.0.224، تثبت فوق النسخة الحالية.
+        prerelease: true
+        make_latest: false
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/movies-tab-categories.png
+          dist/movies-tab-films.png
+          dist/movies-tab-large.png
         fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

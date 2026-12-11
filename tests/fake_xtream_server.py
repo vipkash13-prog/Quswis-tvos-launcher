@@ -5,7 +5,9 @@ It serves: three normal categories and two adult ones; a small category with two
 and one very large category whose list is well over 20 MB, sent in pieces, to prove nothing refuses a big subscription.
 """
 import json
+import struct
 import sys
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -37,6 +39,39 @@ SPORTS = [
     for i in range(6)
 ]
 
+MOVIE_CATEGORIES = [
+    {"category_id": "31", "category_name": "أفلام عربية", "parent_id": 0},
+    {"category_id": "32", "category_name": "Adult Movies 18+", "parent_id": 0},
+    {"category_id": "33", "category_name": "أفلام أجنبية", "parent_id": 0},
+    {"category_id": "34", "category_name": "مكتبة أفلام كبيرة", "parent_id": 0},
+]
+MOVIE_BIG_COUNT = 20000
+
+
+def movie(i, name, category, adult="0", ext="mp4"):
+    return {"num": i + 1, "name": name, "stream_type": "movie", "stream_id": 5000 + i,
+            "stream_icon": "http://10.0.2.2:8765/poster/%d.png" % (i % 6), "rating": "7.1", "added": "1700000000",
+            "is_adult": adult, "category_id": category, "container_extension": ext, "custom_sid": "", "direct_source": ""}
+
+
+ARABIC_MOVIES = [movie(i, n, "31", a, e) for i, (n, a, e) in enumerate([
+    ("الرسالة", "0", "mp4"), ("عمر المختار", "0", "mkv"), ("Night Desire XXX", "0", "mp4"),
+    ("الكيف", "0", "mp4"), ("Private film", "1", "mp4"), ("الإرهاب والكباب", "0", "avi"),
+    ("ولاد رزق", "0", "mp4"), ("الفيل الأزرق", "0", "mkv"),
+])]
+
+
+def poster(index):
+    width, height = 200, 300
+    colors = [(32, 92, 160), (160, 60, 40), (40, 140, 90), (150, 120, 30), (110, 50, 150), (30, 120, 140)]
+    r, g, b = colors[index % len(colors)]
+    rows = b"".join(b"\x00" + bytes((r, g, b)) * width for _ in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -52,6 +87,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def send_big_movies(self, category):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        def chunk(data):
+            self.wfile.write(b"%X\r\n" % len(data) + data + b"\r\n")
+
+        chunk(b"[")
+        piece = []
+        for i in range(MOVIE_BIG_COUNT):
+            item = movie(100 + i, "فيلم رقم %d" % (i + 1), category)
+            item["plot"] = PADDING
+            piece.append(("," if i else "") + json.dumps(item, ensure_ascii=False))
+            if len(piece) == 500:
+                chunk("".join(piece).encode("utf-8"))
+                piece = []
+        if piece:
+            chunk("".join(piece).encode("utf-8"))
+        chunk(b"]")
+        self.wfile.write(b"0\r\n\r\n")
 
     def send_big(self, category):
         self.send_response(200)
@@ -84,6 +142,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path.startswith("/poster/"):
+            body = poster(int(url.path.rsplit("/", 1)[1].split(".")[0] or 0))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if url.path.startswith("/movie/"):
+            # The test only needs to see that the player asked for the film; no video is served.
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if url.path != "/player_api.php":
             self.send_response(404)
             self.send_header("Content-Length", "0")
@@ -103,6 +175,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(SPORTS)
             elif category == "15":
                 self.send_big(category)
+            else:
+                self.send_json([])
+        elif action == "get_vod_categories":
+            self.send_json(MOVIE_CATEGORIES)
+        elif action == "get_vod_streams":
+            category = q.get("category_id", "")
+            if category == "31":
+                self.send_json(ARABIC_MOVIES)
+            elif category == "34":
+                self.send_big_movies(category)
             else:
                 self.send_json([])
         else:
