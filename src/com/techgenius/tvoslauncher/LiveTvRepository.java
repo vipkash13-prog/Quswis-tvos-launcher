@@ -22,7 +22,13 @@ final class LiveTvRepository {
   audits=sharedAudits;
  }
  Future<?> load(int section,boolean force,Callback callback){return WORK.submit(()->{Snapshot s=read(section,force);MAIN.post(()->callback.loaded(s));});}
- Snapshot read(int section,boolean force){directory.mkdirs();ensureAudits();Snapshot s=new Snapshot();s.section=section;android.net.ConnectivityManager network=(android.net.ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);if(network!=null&&network.getActiveNetwork()==null){s.cached=true;s.failed=true;}try{
+ /** «البث المباشر»: the subscription's categories only. A failure message is never replaced by another one. */
+ Snapshot readAccountCategories(){Snapshot s=new Snapshot();s.section=6;s.updated=System.currentTimeMillis();
+  if(!XtreamAccount.has(app)){s.message="أضف بيانات حساب الاشتراك من إعدادات المركز لعرض قنوات البث المباشر.";return s;}
+  try{s.channels.addAll(XtreamLiveCatalog.categories(app));if(s.channels.isEmpty())s.message="لم يرسل سيرفر الاشتراك أي قسم للبث المباشر.";}
+  catch(Exception e){s.failed=true;android.util.Log.w("Quswis-Live","Xtream live categories",e);s.message=e instanceof XtreamLiveCatalog.Failure?e.getMessage():"تعذّر تحميل أقسام الاشتراك: "+e;}
+  return s;}
+ Snapshot read(int section,boolean force){if(section==6)return readAccountCategories();directory.mkdirs();ensureAudits();Snapshot s=new Snapshot();s.section=section;android.net.ConnectivityManager network=(android.net.ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);if(network!=null&&network.getActiveNetwork()==null){s.cached=true;s.failed=true;}try{
   ensureMetadata(force);int[] sources=section==6?new int[]{5,6,9}:section==7?new int[]{9,1,7,8}:new int[]{section};Map<String,LiveTvData.Channel> unique=new LinkedHashMap<>();
   for(int source:sources){File f=new File(directory,"list-"+source+".m3u");if(f.exists()&&(System.currentTimeMillis()-f.lastModified()>=(force?60000:LiveTvData.DAY)||prefs.getString("working_"+LiveTvDubbed.SPACETOON_ID,"").isEmpty()))try{for(LiveTvData.Channel old:LiveTvData.enrich(LiveTvData.parse(readText(f,12*1024*1024)).channels,metadata,languages,source==5?5:0))preserve(old,source);}catch(Exception ignored){}boolean fresh=fetch("https://iptv-org.github.io/iptv/"+LiveTvData.LISTS[source]+".m3u",f,12*1024*1024,force);s.failed|=!fresh;s.cached|=!fresh||System.currentTimeMillis()-f.lastModified()>LiveTvData.DAY;if(!f.exists()){for(LiveTvData.Channel kept:preserved(source))unique.put(kept.key(),LiveTvDubbed.merge(kept,unique.get(kept.key())));continue;}
    s.updated=s.updated==0?f.lastModified():Math.min(s.updated,f.lastModified());LiveTvData.Playlist p=LiveTvData.parse(readText(f,12*1024*1024));if(!p.epg.isEmpty())s.epg=p.epg;
@@ -37,11 +43,13 @@ final class LiveTvRepository {
   if(metadata.isEmpty()){s.channels.clear();s.failed=true;}
   if(metadata.isEmpty())s.message="تعذّر التحقق من بيانات القنوات العامة؛ ستظل قنوات حساب الاشتراك منفصلة عن هذه البيانات.";
   // Extend only the Asian-dubbed section with the saved subscription account. This client requests LIVE streams only.
+  boolean accountFailed=false;
   if(section==7&&XtreamAccount.has(app)){
    try{s.channels.addAll(XtreamLiveSource.channels(app));}
-   catch(Exception accountError){s.failed=true;android.util.Log.w("Quswis-Live","Xtream live account",accountError);if(s.channels.isEmpty())s.message="تعذّر الاتصال بحساب البث المباشر. تحقق من السيرفر وبيانات الاشتراك والشبكة.";}
+   catch(Exception accountError){accountFailed=true;s.failed=true;android.util.Log.w("Quswis-Live","Xtream live account",accountError);if(s.channels.isEmpty())s.message="تعذّر الاتصال بحساب البث المباشر. تحقق من السيرفر وبيانات الاشتراك والشبكة.";}
   }
-  if(s.channels.isEmpty())s.message=section==6?"لا توجد قنوات كرتون عربية مؤكدة قابلة للتشغيل حاليًا. لغة الاسم لا تثبت الصوت. يمكنك فحص القنوات المرشحة من إعدادات المركز.":section==7?"لا توجد قنوات آسيوية مدبلجة مؤكدة من المصادر العامة أو قنوات Live في حساب الاشتراك. أضف بيانات الحساب من إعدادات المركز.":s.failed?"تعذّر تحميل القنوات. تحقق من الاتصال أو حاول التحديث.":"لا توجد قنوات متاحة في هذا القسم حاليًا";
+  // Keep the real account error on screen instead of replacing it with the generic hint.
+  if(s.channels.isEmpty()&&!accountFailed)s.message=section==6?"لا توجد قنوات كرتون عربية مؤكدة قابلة للتشغيل حاليًا. لغة الاسم لا تثبت الصوت. يمكنك فحص القنوات المرشحة من إعدادات المركز.":section==7?"لا توجد قنوات آسيوية مدبلجة مؤكدة من المصادر العامة أو قنوات Live في حساب الاشتراك. أضف بيانات الحساب من إعدادات المركز.":s.failed?"تعذّر تحميل القنوات. تحقق من الاتصال أو حاول التحديث.":"لا توجد قنوات متاحة في هذا القسم حاليًا";
  }catch(Exception e){s.failed=true;s.cached=true;s.message="تعذّر تحديث القنوات. آخر قائمة ناجحة تبقى محفوظة.";android.util.Log.w("Quswis-Live","Catalogue",e);}return s;}
  private void ensureMetadata(boolean force)throws Exception{synchronized(META_LOCK){File channels=new File(directory,"channels.json"),feeds=new File(directory,"feeds.json");boolean changed=fetch("https://iptv-org.github.io/api/channels.json",channels,16*1024*1024,force);changed|=fetch("https://iptv-org.github.io/api/feeds.json",feeds,24*1024*1024,force);
    if(metadata!=null&&languages!=null&&(!force||!changed))return;Map<String,LiveTvData.Meta> m=new HashMap<>();Map<String,String> l=new HashMap<>();

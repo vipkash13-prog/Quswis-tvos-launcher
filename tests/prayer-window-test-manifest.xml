@@ -3,4 +3,6 @@
     <application android:label="Prayer window smoke test" />
     <instrumentation android:name="com.techgenius.tvoslauncher.PrayerWindowInstrumentation"
         android:targetPackage="com.techgenius.tvoslauncher" />
+    <instrumentation android:name="com.techgenius.tvoslauncher.LiveTabInstrumentation"
+        android:targetPackage="com.techgenius.tvoslauncher" />
 </manifest>

@@ -1,0 +1,207 @@
+package com.techgenius.tvoslauncher;
+
+import android.content.Context;
+import android.util.JsonReader;
+import android.util.JsonToken;
+import java.io.BufferedInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * The subscription's own live channels for the «البث المباشر» tab, organised by the subscription's categories.
+ * Lists are read as a stream, item by item, and handed over in parts, so a large subscription is never
+ * held as one big text and is never refused because of its size. Adult categories and channels are always hidden.
+ */
+final class XtreamLiveCatalog {
+    private XtreamLiveCatalog() {}
+
+    static final String CATEGORY_PREFIX = "xtream-cat:";
+
+    /** A readable failure for the viewer; its message is shown as it is. */
+    static final class Failure extends IOException { Failure(String message, Throwable cause) { super(message, cause); } }
+
+    interface Parts { boolean part(List<LiveTvData.Channel> channels); }
+
+    private static final Pattern ADULT = Pattern.compile(
+            "(?:\\badult(?! ?swim)|\\bxxx|\\bporn|\\bsexy?\\b|\\berotic|\\bnsfw\\b|\\bplayboy\\b|\\bhustler\\b|\\bbrazzers\\b|\\bredlight\\b|\\bpenthouse\\b"
+            + "|\\+ ?18\\b|\\b18 ?\\+|\\(18\\)|\\[18\\]|for adults|للكبار|اباحي|اباحيه|سكس)");
+
+    static boolean adult(String text) {
+        if (text == null || text.isEmpty()) return false;
+        return ADULT.matcher(LiveTvData.normalize(text)).find();
+    }
+
+    static boolean isCategory(LiveTvData.Channel c) { return c != null && c.id.startsWith(CATEGORY_PREFIX); }
+    static String categoryId(LiveTvData.Channel c) { return c.id.substring(CATEGORY_PREFIX.length()); }
+
+    private static String enc(String value) throws Exception { return URLEncoder.encode(value, "UTF-8").replace("+", "%20"); }
+
+    private static HttpURLConnection open(XtreamAccount.Credentials account, String action) throws Exception {
+        String endpoint = account.server + "/player_api.php?username=" + enc(account.username)
+                + "&password=" + enc(account.password) + "&action=" + action;
+        HttpURLConnection connection = (HttpURLConnection) new URL(endpoint).openConnection();
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(30000);
+        connection.setRequestProperty("Accept", "application/json");
+        connection.setRequestProperty("User-Agent", "Quswis-LiveTV/1.0");
+        int code;
+        try { code = connection.getResponseCode(); }
+        catch (java.net.UnknownHostException e) { connection.disconnect(); throw new Failure("تعذّر الوصول إلى سيرفر الاشتراك: اسم السيرفر غير معروف أو لا يوجد اتصال بالإنترنت.", e); }
+        catch (java.net.SocketTimeoutException e) { connection.disconnect(); throw new Failure("سيرفر الاشتراك لم يرد في الوقت المحدد. حاول التحديث بعد قليل.", e); }
+        catch (IOException e) { connection.disconnect(); throw new Failure("تعذّر الاتصال بسيرفر الاشتراك. تحقق من رابط السيرفر والشبكة.", e); }
+        if (code == 401 || code == 403) { connection.disconnect(); throw new Failure("رفض سيرفر الاشتراك الدخول (رمز " + code + "). تحقق من اسم المستخدم وكلمة المرور أو صلاحية الاشتراك.", null); }
+        if (code != 200) { connection.disconnect(); throw new Failure("رد سيرفر الاشتراك برمز " + code + " بدل القائمة.", null); }
+        return connection;
+    }
+
+    private static Failure notAList(JsonReader reader) throws IOException {
+        // Xtream panels answer a rejected login with an object (user_info.auth = 0) instead of a list.
+        return new Failure("رفض سيرفر الاشتراك اسم المستخدم أو كلمة المرور، أو أن الاشتراك منتهٍ.", null);
+    }
+
+    private static String value(JsonReader reader) throws IOException {
+        JsonToken token = reader.peek();
+        if (token == JsonToken.NULL) { reader.nextNull(); return ""; }
+        if (token == JsonToken.STRING || token == JsonToken.NUMBER) return reader.nextString();
+        if (token == JsonToken.BOOLEAN) return reader.nextBoolean() ? "1" : "0";
+        reader.skipValue();
+        return "";
+    }
+
+    private static boolean truthy(String v) { return v.equals("1") || v.equalsIgnoreCase("true"); }
+
+    /** The subscription's categories in the subscription's own order, as rows that open their channels. */
+    static List<LiveTvData.Channel> categories(Context context) throws Exception {
+        XtreamAccount.Credentials account = XtreamAccount.load(context);
+        if (account == null) return new ArrayList<>();
+        HttpURLConnection connection = open(account, "get_live_categories");
+        List<LiveTvData.Channel> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        try (InputStream in = new BufferedInputStream(connection.getInputStream(), 32768);
+             JsonReader reader = new JsonReader(new InputStreamReader(in, "UTF-8"))) {
+            reader.setLenient(true);
+            if (reader.peek() != JsonToken.BEGIN_ARRAY) throw notAList(reader);
+            reader.beginArray();
+            while (reader.hasNext()) {
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue; }
+                String id = "", name = "", adultFlag = "";
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    String key = reader.nextName();
+                    if (key.equals("category_id")) id = value(reader).trim();
+                    else if (key.equals("category_name")) name = value(reader).trim();
+                    else if (key.equals("is_adult")) adultFlag = value(reader);
+                    else reader.skipValue();
+                }
+                reader.endObject();
+                if (id.isEmpty() || name.isEmpty() || !seen.add(id) || truthy(adultFlag) || adult(name)) continue;
+                LiveTvData.Channel row = new LiveTvData.Channel();
+                row.id = CATEGORY_PREFIX + id;
+                row.name = name;
+                row.sourceName = name;
+                row.groups = "Xtream Category";
+                row.website = account.server;
+                out.add(row);
+            }
+            reader.endArray();
+        } catch (Failure f) {
+            throw f;
+        } catch (java.net.SocketTimeoutException e) {
+            throw new Failure("انقطع رد سيرفر الاشتراك أثناء تحميل الأقسام. حاول التحديث.", e);
+        } catch (IllegalStateException | IOException e) {
+            throw new Failure("وصل رد غير مفهوم من سيرفر الاشتراك بدل قائمة الأقسام.", e);
+        } finally {
+            connection.disconnect();
+        }
+        return out;
+    }
+
+    /**
+     * Streams one category's channels, handing them over in parts of {@code partSize}.
+     * Returns how many channels were delivered. {@code parts} returns false to stop early.
+     */
+    static int channels(Context context, String categoryId, String categoryName, int partSize, Parts parts) throws Exception {
+        XtreamAccount.Credentials account = XtreamAccount.load(context);
+        if (account == null) return 0;
+        HttpURLConnection connection = open(account, "get_live_streams&category_id=" + enc(categoryId));
+        int delivered = 0;
+        List<LiveTvData.Channel> part = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        String user = enc(account.username), pass = enc(account.password);
+        try (InputStream in = new BufferedInputStream(connection.getInputStream(), 65536);
+             JsonReader reader = new JsonReader(new InputStreamReader(in, "UTF-8"))) {
+            reader.setLenient(true);
+            if (reader.peek() != JsonToken.BEGIN_ARRAY) throw notAList(reader);
+            reader.beginArray();
+            while (reader.hasNext()) {
+                if (Thread.currentThread().isInterrupted()) return delivered;
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue; }
+                String id = "", name = "", icon = "", extension = "", adultFlag = "", category = "";
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    String key = reader.nextName();
+                    switch (key) {
+                        case "stream_id": id = value(reader).trim(); break;
+                        case "name": name = value(reader).trim(); break;
+                        case "stream_icon": icon = value(reader); break;
+                        case "container_extension": extension = value(reader).trim().toLowerCase(Locale.ROOT); break;
+                        case "is_adult": adultFlag = value(reader); break;
+                        case "category_id": category = value(reader).trim(); break;
+                        default: reader.skipValue();
+                    }
+                }
+                reader.endObject();
+                // Some panels ignore category_id and send everything: keep only this category.
+                if (!category.isEmpty() && !category.equals(categoryId)) continue;
+                if (!id.matches("[0-9]+") || name.isEmpty() || !seen.add(id) || truthy(adultFlag) || adult(name)) continue;
+                if (!extension.matches("[a-z0-9]{1,8}")) extension = "m3u8";
+                LiveTvData.Channel channel = new LiveTvData.Channel();
+                channel.id = "xtream:" + id;
+                channel.name = name;
+                channel.sourceName = name;
+                channel.logo = LiveTvData.web(icon);
+                channel.groups = categoryName;
+                channel.website = account.server;
+                LiveTvData.Endpoint primary = new LiveTvData.Endpoint();
+                primary.url = account.server + "/live/" + user + "/" + pass + "/" + id + "." + extension;
+                primary.feed = "Xtream Live";
+                channel.streams.add(primary);
+                if (!extension.equals("ts")) {
+                    LiveTvData.Endpoint fallback = new LiveTvData.Endpoint();
+                    fallback.url = account.server + "/live/" + user + "/" + pass + "/" + id + ".ts";
+                    fallback.feed = "Xtream Live fallback";
+                    channel.streams.add(fallback);
+                }
+                part.add(channel);
+                if (part.size() >= partSize) {
+                    delivered += part.size();
+                    if (!parts.part(part)) return delivered;
+                    part = new ArrayList<>();
+                }
+            }
+            reader.endArray();
+        } catch (Failure f) {
+            throw f;
+        } catch (java.net.SocketTimeoutException e) {
+            if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
+            throw new Failure("انقطع رد سيرفر الاشتراك أثناء تحميل قنوات القسم. ما وصل منها معروض، ويمكنك التحديث.", e);
+        } catch (IllegalStateException | IOException e) {
+            if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
+            throw new Failure("وصل رد غير مفهوم من سيرفر الاشتراك أثناء تحميل قنوات القسم.", e);
+        } finally {
+            connection.disconnect();
+        }
+        if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
+        return delivered;
+    }
+}
