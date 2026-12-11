@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line" ]
   workflow_dispatch:
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
     - name: Prepare original OUSWIS artwork
       run: |
         mkdir -p res/drawable
-        curl --fail --location --retry 3 --silent --show-error "https://raw.githubusercontent.com/vipkash13-prog/Quswis-tvos-launcher/fc5e990fb6c9ef48e1513fe31355a102c69029bb/assets/app-logos/ouswis-app-icon.png" -o /tmp/ouswis-original.png
+        curl --fail --location --retry 3 --silent --show-error -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/vipkash13-prog/Quswis-tvos-launcher/contents/assets/app-logos/ouswis-app-icon.png?ref=fc5e990fb6c9ef48e1513fe31355a102c69029bb" -o /tmp/ouswis-original.png
         python3 -m pip install --quiet Pillow
         python3 - <<'PY'
         from PIL import Image
@@ -129,6 +129,7 @@ jobs:
           adb install -r dist/Quswis-tvOS-Launcher.apk
           adb install -r /tmp/quswis-ui/test.apk
           timeout 120 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.PrayerWindowInstrumentation | tee /tmp/quswis-ui/result.txt
+          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/prayer-window-1080.png dist/prayer-window-1080.png
           grep -q PRAYER_UI_OK /tmp/quswis-ui/result.txt
           adb shell am force-stop com.techgenius.tvoslauncher
@@ -218,3 +219,23 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+
+    - name: Publish Dhikr label test APK as a direct download
+      if: github.ref == 'refs/heads/fix/dhikr-label-one-line'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: dhikr-label-test
+        target_commitish: ${{ github.sha }}
+        name: تجربة - اسم بطاقة الأذكار والتسبيح على سطر واحد
+        body: |
+          نسخة تجربة: اسم «الأذكار والتسبيح» في الخدمات الإسلامية مكتوب على سطر واحد، بدون أي تغيير ثاني.
+          موقعة بالمفتاح الرسمي ونفس الرقم 1.0.224، تثبت فوق النسخة الحالية.
+        prerelease: true
+        make_latest: false
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/prayer-window-1080.png
+          dist/prayer-window-4k.png
+        fail_on_unmatched_files: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
