@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab", "feature/series-tab", "feature/vod-player-controls", "feature/info-card", "fix/vod-buffering-status", "fix/buffering-test-timing" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab", "feature/series-tab", "feature/vod-player-controls", "feature/info-card", "fix/vod-buffering-status", "fix/buffering-test-timing", "feature/match-channels" ]
   workflow_dispatch:
 
 permissions:
@@ -107,7 +107,7 @@ jobs:
         mkdir -p /tmp/quswis-ui/classes /tmp/quswis-ui/dex
         "$BT/aapt2" link -o /tmp/quswis-ui/unsigned.apk -I "$JAR" --manifest tests/prayer-window-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
         DEPS_CP=$(find build/deps -name "*.jar" | tr '\n' ':')
-        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes:$DEPS_CP" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java tests/InfoCardInstrumentation.java tests/BufferingStatusInstrumentation.java
+        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes:$DEPS_CP" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java tests/InfoCardInstrumentation.java tests/BufferingStatusInstrumentation.java tests/MatchCarriersRules.java tests/MatchChannelsInstrumentation.java tests/MatchBigSubscriptionInstrumentation.java
         jar cf /tmp/quswis-ui/app-classes.jar -C build/classes .
         "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar $(find build/deps -name "*.jar" -printf "--classpath %p ") --output /tmp/quswis-ui/dex $(find /tmp/quswis-ui/classes -name "*.class")
         (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
@@ -127,7 +127,7 @@ jobs:
         curl -sf "http://127.0.0.1:8765/player_api.php?username=tester&password=secret&action=get_live_categories"
 
     - name: Test remote navigation on Android 14 and capture window
-      timeout-minutes: 66
+      timeout-minutes: 75
       uses: reactivecircus/android-emulator-runner@v2
       with:
         api-level: 34
@@ -172,6 +172,12 @@ jobs:
           for f in buffering-spinner buffering-paused; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q BUFFERING_OK /tmp/quswis-ui/buffering.txt
           adb shell am force-stop com.techgenius.tvoslauncher
+          timeout 360 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.MatchChannelsInstrumentation | tee /tmp/quswis-ui/matches.txt
+          adb logcat -d -b crash | tail -80 || true
+          adb logcat -d -s Quswis-Match:I | tail -40 || true
+          for f in match-card-upcoming match-card-live match-player match-details match-log match-picker; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          grep -q MATCH_CHANNELS_OK /tmp/quswis-ui/matches.txt
+          adb shell am force-stop com.techgenius.tvoslauncher
           grep -c "action=get_vod_info&vod_id=5000 " /tmp/fake-xtream.log > /tmp/quswis-ui/info-before-5000.txt || true
           grep -c "action=get_vod_info&vod_id=5003 " /tmp/fake-xtream.log > /tmp/quswis-ui/info-before-5003.txt || true
           grep -c "action=get_series_info&series_id=7000 " /tmp/fake-xtream.log > /tmp/quswis-ui/info-before-7000.txt || true
@@ -191,6 +197,33 @@ jobs:
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/prayer-window-1080.png dist/prayer-window-4k.png
           grep -q PRAYER_UI_OK /tmp/quswis-ui/result-4k.txt
 
+    - name: Test a match press with a big subscription on an emulator with little memory
+      timeout-minutes: 40
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        target: google_apis
+        profile: tv_1080p
+        disable-animations: true
+        heap-size: 128M
+        emulator-options: -no-window -gpu swiftshader_indirect -memory 2048 -noaudio -no-boot-anim -camera-back none -camera-front none
+        script: |
+          adb shell wm size 1920x1080
+          adb install -r dist/Quswis-tvOS-Launcher.apk
+          adb install -r /tmp/quswis-ui/test.apk
+          adb shell getprop dalvik.vm.heapgrowthlimit; adb shell getprop dalvik.vm.heapsize; adb shell cat /proc/meminfo | head -3
+          adb logcat -c
+          timeout 400 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.MatchBigSubscriptionInstrumentation | tee /tmp/quswis-ui/big.txt
+          adb logcat -d -b crash | tail -80 || true
+          adb logcat -d -s Quswis-Match:I Quswis-Match:W | tail -60 || true
+          grep -c "big section" /tmp/fake-xtream.log || true
+          grep -c "big epg" /tmp/fake-xtream.log || true
+          for f in match-big-player match-big-card; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          grep -q MATCH_BIG_OK /tmp/quswis-ui/big.txt
+          if adb logcat -d -b crash | grep -q "com.techgenius.tvoslauncher"; then echo "the app crashed"; exit 1; fi
+          if adb logcat -d | grep -q "ANR in com.techgenius.tvoslauncher"; then echo "the app stopped responding"; exit 1; fi
+
     - name: Upload native window screenshot
       if: always()
       uses: actions/upload-artifact@v4
@@ -207,6 +240,7 @@ jobs:
           dist/vod-player-*.png
           dist/info-card-*.png
           dist/buffering-*.png
+          dist/match-*.png
         if-no-files-found: error
 
     - name: Upload APK artifact
@@ -425,6 +459,32 @@ jobs:
           dist/Quswis-tvOS-Launcher.apk
           dist/buffering-spinner.png
           dist/buffering-paused.png
+        fail_on_unmatched_files: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Publish match channels test APK as a direct download
+      if: github.ref == 'refs/heads/feature/match-channels'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: match-channels-test
+        target_commitish: ${{ github.sha }}
+        name: تجربة - قناة كل مباراة من اشتراكك في مركز المباريات
+        body: |
+          نسخة تجربة: في «مركز المباريات» كل مباراة تكتب قناتها الناقلة من اشتراكك وتفتحها بالضغط في المشغّل بملء الشاشة.
+          جدول الناقلين يحدد الناقل (قابل للتعديل من إعدادات مركز البث المباشر)، ورقم القناة يُختار من دليل برامج قنوات الناقل.
+          إذا ما تأكد الرقم يُكتب الناقل وحده، والسهمان أعلى وأسفل في المشغّل ينقلان بين قنواته. رقم القناة من يلا كورة ثم كووورة ثم فوت موب، والدليل يؤكد أو يرفض فقط؛ وإذا ما فيه رقم تطلع قائمة قنوات الناقل للاختيار ويُحفظ اختيارك. الضغط المطوّل على OK (أو زر القائمة) فوق المباراة يفتح تفاصيلها وسجل الفحص، و«سجل المباريات» في إعدادات مركز البث المباشر. نسخ القنوات العربية فقط.
+          موقعة بالمفتاح الرسمي ورقم 1.0.227، تثبت فوق النسخة الحالية.
+        prerelease: true
+        make_latest: false
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/match-card-upcoming.png
+          dist/match-card-live.png
+          dist/match-player.png
+          dist/match-details.png
+          dist/match-log.png
+          dist/match-picker.png
         fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
