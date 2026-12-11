@@ -7,4 +7,6 @@
         android:targetPackage="com.techgenius.tvoslauncher" />
     <instrumentation android:name="com.techgenius.tvoslauncher.MoviesTabInstrumentation"
         android:targetPackage="com.techgenius.tvoslauncher" />
+    <instrumentation android:name="com.techgenius.tvoslauncher.SeriesTabInstrumentation"
+        android:targetPackage="com.techgenius.tvoslauncher" />
 </manifest>

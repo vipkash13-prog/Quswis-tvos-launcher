@@ -28,6 +28,10 @@ final class XtreamLiveCatalog {
     static final String CATEGORY_PREFIX = "xtream-cat:";
     static final String MOVIE_CATEGORY_PREFIX = "xtream-vodcat:";
     static final String MOVIE_PREFIX = "xtream-vod:";
+    static final String SERIES_CATEGORY_PREFIX = "xtream-sercat:";
+    static final String SERIES_PREFIX = "xtream-series:";
+    static final String SEASON_PREFIX = "xtream-season:";
+    static final String EPISODE_PREFIX = "xtream-ep:";
 
     /** A readable failure for the viewer; its message is shown as it is. */
     static final class Failure extends IOException { Failure(String message, Throwable cause) { super(message, cause); } }
@@ -43,7 +47,10 @@ final class XtreamLiveCatalog {
         return ADULT.matcher(LiveTvData.normalize(text)).find();
     }
 
-    static boolean isCategory(LiveTvData.Channel c) { return c != null && (c.id.startsWith(CATEGORY_PREFIX) || c.id.startsWith(MOVIE_CATEGORY_PREFIX)); }
+    static boolean isCategory(LiveTvData.Channel c) { return c != null && (c.id.startsWith(CATEGORY_PREFIX) || c.id.startsWith(MOVIE_CATEGORY_PREFIX) || c.id.startsWith(SERIES_CATEGORY_PREFIX)); }
+    static boolean isSeries(LiveTvData.Channel c) { return c != null && c.id.startsWith(SERIES_PREFIX); }
+    static boolean isSeason(LiveTvData.Channel c) { return c != null && c.id.startsWith(SEASON_PREFIX); }
+    static boolean isEpisode(LiveTvData.Channel c) { return c != null && c.id.startsWith(EPISODE_PREFIX); }
     static boolean isMovie(LiveTvData.Channel c) { return c != null && c.id.startsWith(MOVIE_PREFIX); }
     static String categoryId(LiveTvData.Channel c) { return c.id.substring(c.id.indexOf(':') + 1); }
 
@@ -88,9 +95,19 @@ final class XtreamLiveCatalog {
 
     /** {@code movies} selects the subscription's film (VOD) categories instead of its live ones. */
     static List<LiveTvData.Channel> categories(Context context, boolean movies) throws Exception {
+        return categoryList(context, movies ? "get_vod_categories" : "get_live_categories",
+                movies ? MOVIE_CATEGORY_PREFIX : CATEGORY_PREFIX, movies ? "Xtream Movie Category" : "Xtream Category");
+    }
+
+    /** The subscription's series categories, in the subscription's order. */
+    static List<LiveTvData.Channel> seriesCategories(Context context) throws Exception {
+        return categoryList(context, "get_series_categories", SERIES_CATEGORY_PREFIX, "Xtream Series Category");
+    }
+
+    private static List<LiveTvData.Channel> categoryList(Context context, String action, String prefix, String groups) throws Exception {
         XtreamAccount.Credentials account = XtreamAccount.load(context);
         if (account == null) return new ArrayList<>();
-        HttpURLConnection connection = open(account, movies ? "get_vod_categories" : "get_live_categories");
+        HttpURLConnection connection = open(account, action);
         List<LiveTvData.Channel> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         try (InputStream in = new BufferedInputStream(connection.getInputStream(), 32768);
@@ -112,10 +129,10 @@ final class XtreamLiveCatalog {
                 reader.endObject();
                 if (id.isEmpty() || name.isEmpty() || !seen.add(id) || truthy(adultFlag) || adult(name)) continue;
                 LiveTvData.Channel row = new LiveTvData.Channel();
-                row.id = (movies ? MOVIE_CATEGORY_PREFIX : CATEGORY_PREFIX) + id;
+                row.id = prefix + id;
                 row.name = name;
                 row.sourceName = name;
-                row.groups = movies ? "Xtream Movie Category" : "Xtream Category";
+                row.groups = groups;
                 row.website = account.server;
                 out.add(row);
             }
@@ -218,5 +235,202 @@ final class XtreamLiveCatalog {
         }
         if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
         return delivered;
+    }
+
+    /** One series category's series, with their covers, handed over in parts. Each row opens its seasons. */
+    static int series(Context context, String categoryId, String categoryName, int partSize, Parts parts) throws Exception {
+        XtreamAccount.Credentials account = XtreamAccount.load(context);
+        if (account == null) return 0;
+        HttpURLConnection connection = open(account, "get_series&category_id=" + enc(categoryId));
+        int delivered = 0;
+        List<LiveTvData.Channel> part = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        try (InputStream in = new BufferedInputStream(connection.getInputStream(), 65536);
+             JsonReader reader = new JsonReader(new InputStreamReader(in, "UTF-8"))) {
+            reader.setLenient(true);
+            if (reader.peek() != JsonToken.BEGIN_ARRAY) throw notAList(reader);
+            reader.beginArray();
+            while (reader.hasNext()) {
+                if (Thread.currentThread().isInterrupted()) return delivered;
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue; }
+                String id = "", name = "", cover = "", adultFlag = "", category = "";
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    String key = reader.nextName();
+                    switch (key) {
+                        case "series_id": id = value(reader).trim(); break;
+                        case "name": name = value(reader).trim(); break;
+                        case "cover": case "stream_icon": if (cover.isEmpty()) cover = value(reader); else reader.skipValue(); break;
+                        case "is_adult": adultFlag = value(reader); break;
+                        case "category_id": category = value(reader).trim(); break;
+                        default: reader.skipValue();
+                    }
+                }
+                reader.endObject();
+                if (!category.isEmpty() && !category.equals(categoryId)) continue;
+                if (!id.matches("[0-9]+") || name.isEmpty() || !seen.add(id) || truthy(adultFlag) || adult(name)) continue;
+                LiveTvData.Channel row = new LiveTvData.Channel();
+                row.id = SERIES_PREFIX + id;
+                row.name = name;
+                row.sourceName = name;
+                row.logo = LiveTvData.web(cover);
+                row.groups = categoryName;
+                row.website = account.server;
+                part.add(row);
+                if (part.size() >= partSize) {
+                    delivered += part.size();
+                    if (!parts.part(part)) return delivered;
+                    part = new ArrayList<>();
+                }
+            }
+            reader.endArray();
+        } catch (Failure f) {
+            throw f;
+        } catch (java.net.SocketTimeoutException e) {
+            if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
+            throw new Failure("انقطع رد سيرفر الاشتراك أثناء تحميل مسلسلات القسم. ما وصل منها معروض، ويمكنك التحديث.", e);
+        } catch (IllegalStateException | IOException e) {
+            if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
+            throw new Failure("وصل رد غير مفهوم من سيرفر الاشتراك أثناء تحميل مسلسلات القسم.", e);
+        } finally {
+            connection.disconnect();
+        }
+        if (!part.isEmpty()) { delivered += part.size(); parts.part(part); }
+        return delivered;
+    }
+
+    /** A series' seasons in order; each season holds its episodes, ready for the player. */
+    static final class Season {
+        final String number; String name, cover = "";
+        final List<LiveTvData.Channel> episodes = new ArrayList<>();
+        Season(String number) { this.number = number; name = "الموسم " + number; }
+    }
+
+    private static int number(String text) {
+        try { return Integer.parseInt(text.replaceAll("[^0-9]", "")); } catch (Exception e) { return Integer.MAX_VALUE; }
+    }
+
+    /** Reads one series' seasons and episodes (get_series_info). Seasons without episodes are left out. */
+    static List<Season> seasons(Context context, String seriesId, String seriesName, String seriesCover) throws Exception {
+        XtreamAccount.Credentials account = XtreamAccount.load(context);
+        if (account == null) return new ArrayList<>();
+        HttpURLConnection connection = open(account, "get_series_info&series_id=" + enc(seriesId));
+        java.util.Map<String, Season> seasons = new java.util.LinkedHashMap<>();
+        String user = enc(account.username), pass = enc(account.password);
+        try (InputStream in = new BufferedInputStream(connection.getInputStream(), 65536);
+             JsonReader reader = new JsonReader(new InputStreamReader(in, "UTF-8"))) {
+            reader.setLenient(true);
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) throw new Failure("وصل رد غير مفهوم من سيرفر الاشتراك بدل مواسم المسلسل.", null);
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String key = reader.nextName();
+                if (key.equals("seasons") && reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    reader.beginArray();
+                    while (reader.hasNext()) {
+                        if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue; }
+                        String number = "", name = "", cover = "";
+                        reader.beginObject();
+                        while (reader.hasNext()) {
+                            String k = reader.nextName();
+                            if (k.equals("season_number")) number = value(reader).trim();
+                            else if (k.equals("name")) name = value(reader).trim();
+                            else if (k.equals("cover") || k.equals("cover_big")) { String v = value(reader); if (cover.isEmpty()) cover = v; }
+                            else reader.skipValue();
+                        }
+                        reader.endObject();
+                        if (number.isEmpty()) continue;
+                        Season season = seasons.get(number);
+                        if (season == null) { season = new Season(number); seasons.put(number, season); }
+                        if (!name.isEmpty() && !adult(name)) season.name = name;
+                        season.cover = LiveTvData.web(cover);
+                    }
+                    reader.endArray();
+                } else if (key.equals("episodes") && reader.peek() == JsonToken.BEGIN_OBJECT) {
+                    reader.beginObject();
+                    while (reader.hasNext()) {
+                        String number = reader.nextName().trim();
+                        readEpisodes(reader, number, seasons, account, user, pass, seriesName, seriesCover);
+                    }
+                    reader.endObject();
+                } else if (key.equals("episodes") && reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    // Some panels send the seasons as a list of lists.
+                    reader.beginArray();
+                    int index = 1;
+                    while (reader.hasNext()) readEpisodes(reader, String.valueOf(index++), seasons, account, user, pass, seriesName, seriesCover);
+                    reader.endArray();
+                } else reader.skipValue();
+            }
+            reader.endObject();
+        } catch (Failure f) {
+            throw f;
+        } catch (java.net.SocketTimeoutException e) {
+            throw new Failure("انقطع رد سيرفر الاشتراك أثناء تحميل مواسم المسلسل. حاول مرة ثانية.", e);
+        } catch (IllegalStateException | IOException e) {
+            throw new Failure("وصل رد غير مفهوم من سيرفر الاشتراك بدل مواسم المسلسل.", e);
+        } finally {
+            connection.disconnect();
+        }
+        List<Season> out = new ArrayList<>();
+        for (Season season : seasons.values()) if (!season.episodes.isEmpty()) {
+            if (season.cover.isEmpty()) season.cover = seriesCover;
+            season.episodes.sort((a, b) -> Integer.compare(number(a.country), number(b.country)));
+            out.add(season);
+        }
+        out.sort((a, b) -> Integer.compare(number(a.number), number(b.number)));
+        return out;
+    }
+
+    private static void readEpisodes(JsonReader reader, String seasonNumber, java.util.Map<String, Season> seasons,
+                                     XtreamAccount.Credentials account, String user, String pass,
+                                     String seriesName, String seriesCover) throws IOException {
+        if (reader.peek() != JsonToken.BEGIN_ARRAY) { reader.skipValue(); return; }
+        reader.beginArray();
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) { reader.skipValue(); continue; }
+            String id = "", title = "", episode = "", extension = "", season = seasonNumber, image = "";
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String k = reader.nextName();
+                switch (k) {
+                    case "id": id = value(reader).trim(); break;
+                    case "title": title = value(reader).trim(); break;
+                    case "episode_num": episode = value(reader).trim(); break;
+                    case "container_extension": extension = value(reader).trim().toLowerCase(Locale.ROOT); break;
+                    case "season": { String v = value(reader).trim(); if (!v.isEmpty()) season = v; break; }
+                    case "info":
+                        if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                            reader.beginObject();
+                            while (reader.hasNext()) {
+                                String ik = reader.nextName();
+                                if (ik.equals("movie_image") || ik.equals("cover_big")) { String v = value(reader); if (image.isEmpty()) image = v; }
+                                else reader.skipValue();
+                            }
+                            reader.endObject();
+                        } else reader.skipValue();
+                        break;
+                    default: reader.skipValue();
+                }
+            }
+            reader.endObject();
+            if (!id.matches("[0-9]+") || adult(title)) continue;
+            if (!extension.matches("[a-z0-9]{1,8}")) extension = "mp4";
+            Season target = seasons.get(season);
+            if (target == null) { target = new Season(season); seasons.put(season, target); }
+            LiveTvData.Channel ep = new LiveTvData.Channel();
+            ep.id = EPISODE_PREFIX + id;
+            String label = "الحلقة " + (episode.isEmpty() ? String.valueOf(target.episodes.size() + 1) : episode);
+            ep.name = title.isEmpty() || title.equals(seriesName) ? label : label + " — " + title;
+            ep.sourceName = seriesName;
+            ep.country = episode; // episode number, used only to keep the episodes in order
+            ep.logo = LiveTvData.web(image).isEmpty() ? seriesCover : LiveTvData.web(image);
+            ep.groups = seriesName + " • " + target.name;
+            ep.website = account.server;
+            LiveTvData.Endpoint primary = new LiveTvData.Endpoint();
+            primary.url = account.server + "/series/" + user + "/" + pass + "/" + id + "." + extension;
+            primary.feed = "Xtream Episode";
+            ep.streams.add(primary);
+            target.episodes.add(ep);
+        }
+        reader.endArray();
     }
 }
