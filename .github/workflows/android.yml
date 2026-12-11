@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account" ]
   workflow_dispatch:
 
 permissions:
@@ -106,16 +106,22 @@ jobs:
         BT="$SDK/build-tools/34.0.0"
         mkdir -p /tmp/quswis-ui/classes /tmp/quswis-ui/dex
         "$BT/aapt2" link -o /tmp/quswis-ui/unsigned.apk -I "$JAR" --manifest tests/prayer-window-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
-        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java
+        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java
         jar cf /tmp/quswis-ui/app-classes.jar -C build/classes .
-        "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar --output /tmp/quswis-ui/dex /tmp/quswis-ui/classes/com/techgenius/tvoslauncher/PrayerWindowInstrumentation.class
+        "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar --output /tmp/quswis-ui/dex $(find /tmp/quswis-ui/classes -name "*.class")
         (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
         "$BT/zipalign" -f 4 /tmp/quswis-ui/unsigned.apk /tmp/quswis-ui/aligned.apk
         "$BT/apksigner" sign --ks "$RELEASE_KEYSTORE" --ks-pass env:RELEASE_KEYSTORE_PASS --ks-key-alias "${RELEASE_KEY_ALIAS:-tvos-release}" --out /tmp/quswis-ui/test.apk /tmp/quswis-ui/aligned.apk
         sudo chmod 666 /dev/kvm
 
+    - name: Start local subscription stand-in for the live tab test
+      run: |
+        nohup python3 tests/fake_xtream_server.py 8765 > /tmp/fake-xtream.log 2>&1 &
+        for i in $(seq 1 20); do curl -sf "http://127.0.0.1:8765/player_api.php?username=tester&password=secret&action=get_live_categories" > /dev/null && break; sleep 1; done
+        curl -sf "http://127.0.0.1:8765/player_api.php?username=tester&password=secret&action=get_live_categories"
+
     - name: Test remote navigation on Android 14 and capture window
-      timeout-minutes: 14
+      timeout-minutes: 22
       uses: reactivecircus/android-emulator-runner@v2
       with:
         api-level: 34
@@ -132,6 +138,11 @@ jobs:
           adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/prayer-window-1080.png dist/prayer-window-1080.png
           grep -q PRAYER_UI_OK /tmp/quswis-ui/result.txt
+          adb shell am force-stop com.techgenius.tvoslauncher
+          timeout 360 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.LiveTabInstrumentation | tee /tmp/quswis-ui/live.txt
+          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
+          for f in live-tab-categories live-tab-channels live-tab-large live-tab-error; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          grep -q LIVE_TAB_OK /tmp/quswis-ui/live.txt
           adb shell am force-stop com.techgenius.tvoslauncher
           adb shell wm size 3840x2160
           adb shell wm density 320
@@ -151,6 +162,7 @@ jobs:
           dist/prayer-window-1080.png
           dist/prayer-window-4k.png
           dist/android14-4k-logcat.txt
+          dist/live-tab-*.png
         if-no-files-found: error
 
     - name: Upload APK artifact
@@ -236,6 +248,29 @@ jobs:
           dist/Quswis-tvOS-Launcher.apk
           dist/prayer-window-1080.png
           dist/prayer-window-4k.png
+        fail_on_unmatched_files: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Publish live tab test APK as a direct download
+      if: github.ref == 'refs/heads/feature/live-tab-account'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: live-tab-account-test
+        target_commitish: ${{ github.sha }}
+        name: تجربة - تبويب البث المباشر من حساب الاشتراك
+        body: |
+          نسخة تجربة: تبويب «البث المباشر» مكان «قنوات الكرتون المدبلج بالعربية»، يعرض أقسام اشتراكك ثم قنوات كل قسم على أجزاء.
+          رسالة خطأ الاتصال تبقى ظاهرة، ولا حد يرفض القوائم الكبيرة، والقنوات الإباحية مخفية دائمًا.
+          موقعة بالمفتاح الرسمي ونفس الرقم 1.0.224، تثبت فوق النسخة الحالية.
+        prerelease: true
+        make_latest: false
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/live-tab-categories.png
+          dist/live-tab-channels.png
+          dist/live-tab-large.png
+          dist/live-tab-error.png
         fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
