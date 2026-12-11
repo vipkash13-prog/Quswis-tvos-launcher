@@ -107,7 +107,7 @@ public final class VodPlayerInstrumentation extends Instrumentation {
             String[] menu = {""};
             check(waitFor(() -> dialog.panel != null, 5000), "▼ did not open the sound and subtitles menu");
             runOnMainSync(() -> { StringBuilder b = new StringBuilder(); collect(dialog.panel, b); menu[0] = b.toString(); });
-            check(menu[0].contains("الصوت والترجمة") && menu[0].contains("✓ العربية") && menu[0].contains("الإنجليزية") && menu[0].contains("✓ بدون ترجمة"),
+            check(menu[0].contains("الصوت والترجمة") && menu[0].contains("✓ العربية") && menu[0].contains("الإنجليزية") && menu[0].contains("✓ بدون ترجمة") && menu[0].contains("حجم خط الترجمة") && menu[0].contains("✓ كبير"),
                     "Menu content: " + menu[0]);
             progress("VOD_PLAYER_MENU");
             shot("vod-player-menu.png");
@@ -124,7 +124,29 @@ public final class VodPlayerInstrumentation extends Instrumentation {
             check(waitFor(() -> dialog.subtitles.getVisibility() == View.VISIBLE && dialog.subtitles.getText().toString().contains("ترجمة عربية"), 20000),
                     "Arabic subtitles are not shown on screen: '" + dialog.subtitles.getText() + "'");
             progress("VOD_PLAYER_ORIGINAL_SOUND_ARABIC_SUBTITLES");
+
+            // Subtitle size: large by default, readable from a sofa (at least 5% of the screen height), above the progress bar.
+            float[] size = {0}; int[] place = {0, 0, 0};
+            runOnMainSync(() -> { dialog.showControlsForTest(); size[0] = dialog.subtitles.getTextSize(); place[2] = dialog.getWindow().getDecorView().getHeight(); });
+            SystemClock.sleep(400); waitForIdleSync();
+            runOnMainSync(() -> { int[] a = new int[2], b = new int[2]; dialog.subtitles.getLocationOnScreen(a); dialog.progressBox.getLocationOnScreen(b);
+                place[0] = a[1] + dialog.subtitles.getHeight(); place[1] = dialog.progressBox.getVisibility() == View.VISIBLE ? b[1] : Integer.MAX_VALUE; });
+            check(size[0] >= place[2] * 0.05f, "Subtitles too small: " + size[0] + "px on a " + place[2] + "px screen");
+            check(place[0] <= place[1], "Subtitles cover the progress bar: subtitle bottom " + place[0] + ", bar top " + place[1]);
+            progress("VOD_PLAYER_SUBTITLE_LARGE " + size[0] + "px of " + place[2] + "px, bottom " + place[0] + " above bar " + place[1]);
             shot("vod-player-subtitles.png");
+            SystemClock.sleep(4800); waitForIdleSync();
+            int[] low = {0};
+            runOnMainSync(() -> { int[] a = new int[2]; dialog.subtitles.getLocationOnScreen(a); low[0] = a[1] + dialog.subtitles.getHeight(); });
+            check(low[0] < place[2] && place[2] - low[0] >= place[2] * 0.015f, "With the buttons hidden, subtitles should sit a little above the edge: bottom " + low[0]);
+            progress("VOD_PLAYER_SUBTITLE_NEAR_EDGE bottom " + low[0]);
+            shot("vod-player-subtitles-clean.png");
+
+            float[] medium = {0}; int[] saved = {0};
+            runOnMainSync(() -> { dialog.subtitleSize(1); medium[0] = dialog.subtitles.getTextSize(); saved[0] = dialog.repository.prefs.getInt("subtitle_size", -1); });
+            check(medium[0] < size[0] && saved[0] == 1, "Medium size not applied or not saved: " + medium[0] + " / saved " + saved[0]);
+            runOnMainSync(() -> dialog.subtitleSize(2));
+            progress("VOD_PLAYER_SUBTITLE_SIZE_SAVED");
 
             // 3) A live channel keeps ◀ ▶ for the buttons, with no progress bar or subtitles.
             LiveTvData.Channel live = channel("xtream:777", "قناة مباشرة", SERVER + "/live/tester/secret/777.ts", "Xtream Live");

@@ -164,7 +164,7 @@ jobs:
           adb shell am force-stop com.techgenius.tvoslauncher
           timeout 400 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.VodPlayerInstrumentation | tee /tmp/quswis-ui/vod.txt
           adb logcat -d -b crash | tail -80 || true
-          for f in vod-player-seek vod-player-menu vod-player-subtitles; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          for f in vod-player-seek vod-player-menu vod-player-subtitles vod-player-subtitles-clean; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q VOD_PLAYER_OK /tmp/quswis-ui/vod.txt
           adb shell am force-stop com.techgenius.tvoslauncher
           adb shell wm size 3840x2160
@@ -362,6 +362,7 @@ jobs:
           dist/vod-player-seek.png
           dist/vod-player-menu.png
           dist/vod-player-subtitles.png
+          dist/vod-player-subtitles-clean.png
         fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
