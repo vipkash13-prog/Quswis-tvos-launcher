@@ -60,6 +60,38 @@ ARABIC_MOVIES = [movie(i, n, "31", a, e) for i, (n, a, e) in enumerate([
     ("ولاد رزق", "0", "mp4"), ("الفيل الأزرق", "0", "mkv"),
 ])]
 
+SERIES_CATEGORIES = [
+    {"category_id": "41", "category_name": "مسلسلات خليجية", "parent_id": 0},
+    {"category_id": "42", "category_name": "XXX Series", "parent_id": 0},
+    {"category_id": "43", "category_name": "مسلسلات تركية", "parent_id": 0},
+    {"category_id": "44", "category_name": "مكتبة مسلسلات كبيرة", "parent_id": 0},
+]
+SERIES_BIG_COUNT = 15000
+
+
+def series_row(i, name, category):
+    return {"num": i + 1, "name": name, "series_id": 7000 + i, "cover": "http://10.0.2.2:8765/poster/%d.png" % (i % 6),
+            "plot": "", "rating": "8", "category_id": category, "last_modified": "1700000000"}
+
+
+GULF_SERIES = [series_row(i, n, "41") for i, n in enumerate(["طاش ما طاش", "درب الزلق", "Sexy Nights 18+", "العاصوف", "خيوط المعازيب"])]
+
+
+def series_info(series_id):
+    def episode(eid, num, season, title, ext="mkv"):
+        return {"id": str(eid), "episode_num": num, "title": title, "container_extension": ext, "season": season,
+                "info": {"movie_image": "http://10.0.2.2:8765/poster/%d.png" % (num % 6), "duration": "00:45:00", "plot": PADDING},
+                "added": "1700000000", "direct_source": ""}
+    return {
+        "seasons": [{"season_number": 2, "name": "الموسم 2", "cover": "http://10.0.2.2:8765/poster/4.png"},
+                    {"season_number": 1, "name": "الموسم 1", "cover": "http://10.0.2.2:8765/poster/3.png"}],
+        "info": {"name": "طاش ما طاش", "cover": "http://10.0.2.2:8765/poster/0.png"},
+        "episodes": {
+            "2": [episode(9011, 2, 2, "الحلقة الثانية من الموسم الثاني"), episode(9010, 1, 2, "بداية الموسم الثاني")],
+            "1": [episode(9001, 1, 1, "البداية"), episode(9003, 3, 1, "الختام", "mp4"), episode(9002, 2, 1, "طاش ما طاش")],
+        },
+    }
+
 
 def poster(index):
     width, height = 200, 300
@@ -111,6 +143,29 @@ class Handler(BaseHTTPRequestHandler):
         chunk(b"]")
         self.wfile.write(b"0\r\n\r\n")
 
+    def send_big_series(self, category):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        def chunk(data):
+            self.wfile.write(b"%X\r\n" % len(data) + data + b"\r\n")
+
+        chunk(b"[")
+        piece = []
+        for i in range(SERIES_BIG_COUNT):
+            item = series_row(100 + i, "مسلسل رقم %d" % (i + 1), category)
+            item["plot"] = PADDING + "x" * 700
+            piece.append(("," if i else "") + json.dumps(item, ensure_ascii=False))
+            if len(piece) == 500:
+                chunk("".join(piece).encode("utf-8"))
+                piece = []
+        if piece:
+            chunk("".join(piece).encode("utf-8"))
+        chunk(b"]")
+        self.wfile.write(b"0\r\n\r\n")
+
     def send_big(self, category):
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -150,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if url.path.startswith("/movie/"):
+        if url.path.startswith("/movie/") or url.path.startswith("/series/"):
             # The test only needs to see that the player asked for the film; no video is served.
             self.send_response(404)
             self.send_header("Content-Length", "0")
@@ -177,6 +232,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_big(category)
             else:
                 self.send_json([])
+        elif action == "get_series_categories":
+            self.send_json(SERIES_CATEGORIES)
+        elif action == "get_series":
+            category = q.get("category_id", "")
+            if category == "41":
+                self.send_json(GULF_SERIES)
+            elif category == "44":
+                self.send_big_series(category)
+            else:
+                self.send_json([])
+        elif action == "get_series_info":
+            self.send_json(series_info(q.get("series_id", "")))
         elif action == "get_vod_categories":
             self.send_json(MOVIE_CATEGORIES)
         elif action == "get_vod_streams":
