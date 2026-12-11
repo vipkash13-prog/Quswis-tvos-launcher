@@ -81,7 +81,7 @@ final class MatchCenterDialog extends Dialog {
             row.away=text("",12,true);fitTeam(row.away);put(row.view,row.away,35,5,260,100);row.awayLogo=image();put(row.view,row.awayLogo,310,10,90,90);
             row.date=text("",7.5f,false);put(row.view,row.date,420,0,260,29);
             row.score=text("",12,true);row.score.setTextDirection(View.TEXT_DIRECTION_LTR);put(row.view,row.score,420,27,260,50);
-            row.state=text("",7.5f,false);put(row.view,row.state,420,77,260,30);
+            row.state=text("",7.5f,false);if(Build.VERSION.SDK_INT>=26)row.state.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1,px(5f)),px(7.5f),1,android.util.TypedValue.COMPLEX_UNIT_PX);put(row.view,row.state,420,77,260,30);
             focus(row.view,()->{if(row.data==null)return;JSONObject rf=row.data.optJSONObject("fixture");if(rf!=null&&!"post".equals(rf.optString("state"))&&MatchChannels.cardLabel(row.data)!=null)MatchChannels.open(host,row.data);else openDetails(row.data);});put(games,row.view,30,82+i*118,1580,110);
         }
         empty=text("لا توجد مباريات متاحة حاليًا",14,true);empty.setFocusable(false);put(games,empty,35,200,1570,220);
@@ -145,7 +145,7 @@ final class MatchCenterDialog extends Dialog {
             String carrier="post".equals(f.optString("state"))?null:MatchChannels.cardLabel(row.data);
             String stateText=(stale?"محفوظ • ":live?"🔴 ":"")+f.optString("status")+(live&&!f.optString("clock").isEmpty()?" "+f.optString("clock"):"");
             // the match's channel: its number when its guide names the match, else the broadcaster alone
-            if(carrier!=null)stateText=live?stateText+" • "+carrier:(stale?"محفوظ • ":"")+"تبدأ الساعة "+MatchCenterData.clock(at)+" على "+carrier+" • OK للفتح";
+            if(carrier!=null)stateText=live?(live?"🔴 ":"")+f.optString("status")+(!f.optString("clock").isEmpty()?" "+f.optString("clock"):"")+" • "+carrier:"تبدأ الساعة "+MatchCenterData.clock(at)+" على "+carrier;
             row.state.setText(stateText);
             row.state.setTextColor(live&&!stale?0xFFFFA8A8:0xFFD2E0EC);
             row.view.setContentDescription(row.home.getText()+"، "+row.away.getText()+"، "+row.score.getText()+"، "+row.league.getText()+"، "+row.state.getText());
@@ -177,6 +177,7 @@ final class MatchCenterDialog extends Dialog {
     /** For the tests: show these matches (the feed is not asked), and read or press a row. */
     void showMatchesForTest(List<JSONObject> list){matchesForTest=list;render();}
     String rowTextForTest(int i){MatchRow r=rows[i];return r.data==null?"":r.home.getText()+" × "+r.away.getText()+" | "+r.state.getText();}
+    boolean stateCutForTest(int i){android.text.Layout l=rows[i].state.getLayout();return l==null||l.getLineCount()!=1||l.getEllipsisCount(0)>0;}
     View rowViewForTest(int i){return rows[i].view;}
     void selectTabForTest(int i){selectTab(i);}
     private View firstRowOrLeague(){return tab==MatchCenterData.LEAGUE_TAB||rows[0].data==null?choices[0]:rows[0].view;}

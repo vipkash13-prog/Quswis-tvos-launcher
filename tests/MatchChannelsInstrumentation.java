@@ -91,6 +91,9 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             check(hilal.contains("تبدأ الساعة") && hilal.contains("على ثمانية ٢"), "Upcoming card wording: " + hilal);
             String hilalTrace = MatchChannels.trace(matches.get(0));
             check(hilalTrace.contains("الناقل: ثمانية") && hilalTrace.contains("يعرض غيرها") && hilalTrace.contains("✓ يعرضها") && hilalTrace.contains("لا تعمل"), "Al Hilal log: " + hilalTrace);
+            boolean[] cut = {true};
+            runOnMainSync(() -> cut[0] = center.stateCutForTest(0));
+            check(!cut[0], "The card's channel line is cut: " + hilal);
             progress("MATCH_CARD_THMANYAH " + hilal + " || " + hilalTrace);
             shot("match-card-upcoming.png");
 
@@ -103,6 +106,8 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             check(juveTrace.contains("رياضة أخرى") && juveTrace.contains("يعرض غيرها") && juveTrace.contains("غير مؤكدة"), "Juventus log: " + juveTrace);
             MatchCarriers.Options jo = MatchChannels.options(matches.get(1));
             check(jo != null && "131".equals(jo.copies.get(0).id), "Juventus chose " + (jo == null ? "nothing" : jo.copies));
+            runOnMainSync(() -> cut[0] = center.stateCutForTest(0));
+            check(!cut[0], "The live card's channel line is cut: " + juve);
             progress("MATCH_CARD_STARZPLAY_GUESSED " + juve + " || " + juveTrace);
             shot("match-card-live.png");
 
