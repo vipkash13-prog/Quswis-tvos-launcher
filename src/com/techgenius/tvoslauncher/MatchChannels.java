@@ -166,7 +166,6 @@ final class MatchChannels {
         }
         return b.toString();
     }
-    }
 
     // ---------------------------------------------------------------- working every match out ahead
 
