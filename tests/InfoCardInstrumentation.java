@@ -120,7 +120,7 @@ public final class InfoCardInstrumentation extends Instrumentation {
             runOnMainSync(() -> dialog.channelList.setSelection(quick));
             SystemClock.sleep(150);
             runOnMainSync(() -> dialog.channelList.setSelection(next));
-            check(waitFor(() -> cardNow().contains("1992") && card().contains("★ 8.1"), 8000), "Card for the row stopped on: " + card());
+            check(waitFor(() -> cardNow().contains("1992") && cardNow().contains("★ 8.1"), 8000), "Card for the row stopped on: " + card());
             progress("INFO_CARD_QUICK_PASS");
 
             // OK plays the film; stopping on another film does not stop it.
