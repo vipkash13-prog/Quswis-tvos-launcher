@@ -1,0 +1,31 @@
+name: تنظيف
+# Manual only: Actions → «تنظيف» → Run workflow.
+# Deletes preview (pre-release) releases older than two days, with their tags.
+# Never touches: official releases, tags starting with "approved", drafts, or the two newest previews.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "تجربة بدون حذف (يكتب وش راح ينحذف بس)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cleanup-previews
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Delete old preview releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I .github/scripts/cleanup_previews.py "${{ github.repository }}" "${{ inputs.dry_run }}"
