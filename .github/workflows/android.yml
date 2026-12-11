@@ -65,7 +65,7 @@ jobs:
         export RELEASE_KEYSTORE=/tmp/quswis-release.keystore
         test -s "$RELEASE_KEYSTORE"
         chmod +x build.sh
-        VERSION_NAME="1.0.224" VERSION_CODE="224" ./build.sh
+        VERSION_NAME="1.0.225" VERSION_CODE="225" ./build.sh
         mkdir -p dist
         cp build/tvos-home.apk dist/Quswis-tvOS-Launcher.apk
         ls -lh dist/Quswis-tvOS-Launcher.apk
@@ -74,7 +74,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         retention-days: 1
-        name: Quswis-tvOS-Launcher-1.0.224
+        name: Quswis-tvOS-Launcher-1.0.225
         path: dist/Quswis-tvOS-Launcher.apk
         if-no-files-found: error
 
@@ -203,12 +203,15 @@ jobs:
       uses: softprops/action-gh-release@v2
       if: success() && github.ref == 'refs/heads/main'
       with:
-        tag_name: v1.0.224
-        name: OUSWIS 1.0.224
+        tag_name: v1.0.225
+        target_commitish: ${{ github.sha }}
+        name: OUSWIS 1.0.225
         body: |
-          نفس كود التطبيق والخلفيات والوظائف في الإصدار 1.0.222.
-          تغيير رقم الإصدار فقط إلى 1.0.224 للسماح بالتثبيت فوق 1.0.223 دون حذف البيانات.
-          لا تتضمن هذه النسخة خلفيتي Quswis Night وQuswis Classic المضافتين أخيرًا.
+          الجديد في 1.0.225:
+          • «الأذكار والتسبيح» في الخدمات الإسلامية على سطر واحد.
+          • مركز البث المباشر: تبويب «البث المباشر» بقنوات اشتراكك حسب أقسامه، وتبويب «الأفلام»، وتبويب جديد «المسلسلات» (المواسم ثم الحلقات)، بالصور وعلى دفعات، والإباحي مخفي دائمًا.
+          • مشغّل الأفلام والحلقات: التقديم والترجيع، وشريط التقدم، وقائمة الصوت والترجمة (العربي افتراضي، وإلا الصوت الأصلي مع ترجمة عربية)، وحجم خط الترجمة.
+          نفس المفتاح ونفس اسم الحزمة، ويتثبّت فوق 1.0.224 وفوق المعاينات بدون حذف التطبيق.
         prerelease: false
         files: |
           dist/Quswis-tvOS-Launcher.apk
