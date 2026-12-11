@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab", "feature/series-tab", "feature/vod-player-controls", "feature/info-card", "fix/vod-buffering-status" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab", "feature/series-tab", "feature/vod-player-controls", "feature/info-card", "fix/vod-buffering-status", "fix/buffering-test-timing" ]
   workflow_dispatch:
 
 permissions:
