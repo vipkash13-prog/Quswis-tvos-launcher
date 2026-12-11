@@ -175,7 +175,7 @@ jobs:
           timeout 360 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.MatchChannelsInstrumentation | tee /tmp/quswis-ui/matches.txt
           adb logcat -d -b crash | tail -80 || true
           adb logcat -d -s Quswis-Match:I | tail -40 || true
-          for f in match-card-upcoming match-card-live match-player; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          for f in match-card-upcoming match-card-live match-player match-details match-log; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q MATCH_CHANNELS_OK /tmp/quswis-ui/matches.txt
           adb shell am force-stop com.techgenius.tvoslauncher
           grep -c "action=get_vod_info&vod_id=5000 " /tmp/fake-xtream.log > /tmp/quswis-ui/info-before-5000.txt || true
@@ -473,7 +473,7 @@ jobs:
         body: |
           نسخة تجربة: في «مركز المباريات» كل مباراة تكتب قناتها الناقلة من اشتراكك وتفتحها بالضغط في المشغّل بملء الشاشة.
           جدول الناقلين يحدد الناقل (قابل للتعديل من إعدادات مركز البث المباشر)، ورقم القناة يُختار من دليل برامج قنوات الناقل.
-          إذا ما تأكد الرقم يُكتب الناقل وحده، والسهمان أعلى وأسفل في المشغّل ينقلان بين قنواته. زر القائمة على المباراة يفتح تفاصيلها وسجل الفحص.
+          إذا ما تأكد الرقم يُكتب الناقل وحده، والسهمان أعلى وأسفل في المشغّل ينقلان بين قنواته. الضغط المطوّل على OK (أو زر القائمة) فوق المباراة يفتح تفاصيلها وسجل الفحص، و«سجل المباريات» في إعدادات مركز البث المباشر. نسخ القنوات العربية فقط.
           موقعة بالمفتاح الرسمي ورقم 1.0.227، تثبت فوق النسخة الحالية.
         prerelease: true
         make_latest: false
@@ -482,6 +482,8 @@ jobs:
           dist/match-card-upcoming.png
           dist/match-card-live.png
           dist/match-player.png
+          dist/match-details.png
+          dist/match-log.png
         fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

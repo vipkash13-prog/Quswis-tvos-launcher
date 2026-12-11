@@ -157,8 +157,15 @@ final class MatchCenterDialog extends Dialog {
         String state=snapshot.failed?"تعذر تحديث بعض البيانات • بيانات محفوظة":snapshot.stale?"بيانات محفوظة":snapshot.hasCache?"آخر تحديث":"لم تصل بيانات بعد";
         footer.setText("ESPN • "+state+(snapshot.updatedAt>0?" "+MatchCenterData.format(snapshot.updatedAt,"d/MM HH:mm:ss"):"")+" • توقيت السعودية"+(chosen.isEmpty()?" • اختر دوريًا من القائمة":""));
     }
+    private boolean okLong;static final long LONG_PRESS_MS=600;
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();if(key==KeyEvent.KEYCODE_BACK){if(event.getAction()==KeyEvent.ACTION_UP)dismiss();return true;}if(closing)return true;
+        // a long press on OK over a match opens its details and its log (remotes without a menu button)
+        if(details==null&&(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||key==KeyEvent.KEYCODE_NUMPAD_ENTER)){int r=rowIndex(getCurrentFocus());if(r>=0&&rows[r].data!=null){
+            if(event.getAction()==KeyEvent.ACTION_DOWN){if(event.getRepeatCount()==0)okLong=false;else if(!okLong&&event.getEventTime()-event.getDownTime()>=LONG_PRESS_MS){okLong=true;openDetails(rows[r].data);}return true;}
+            if(event.getAction()==KeyEvent.ACTION_UP){boolean wasLong=okLong;okLong=false;if(wasLong||event.isCanceled())return true;
+                // (a remote that sends no repeats while held: the time held decides)
+                if(event.getEventTime()-event.getDownTime()>=LONG_PRESS_MS)openDetails(rows[r].data);else rows[r].view.performClick();return true;}}}
         if(key==KeyEvent.KEYCODE_MENU&&details==null){int r=rowIndex(getCurrentFocus());if(r>=0&&rows[r].data!=null){if(event.getAction()==KeyEvent.ACTION_UP)openDetails(rows[r].data);return true;}}
         if(details==null&&(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT||key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN)){
             if(event.getAction()==KeyEvent.ACTION_UP)return true;
@@ -194,10 +201,13 @@ final class MatchCenterDialog extends Dialog {
         String carrier=MatchChannels.cardLabel(match);
         if(carrier!=null){description.append("\nالقناة: ").append(carrier);String trace=MatchChannels.trace(match);if(!trace.isEmpty())description.append("\nسجل الفحص: ").append(trace);}
         JSONArray events=match.optJSONArray("events");if(events==null||events.length()==0)description.append("\nتفاصيل الأحداث غير متاحة من المصدر");else for(int i=0;i<events.length();i++)description.append("\n").append(events.optString(i));
-        content.setText(description);scroll.addView(content);column.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        content.setText(description);detailsText=content;scroll.addView(content);column.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         TextView back=button("رجوع إلى مركز المباريات",12,()->closeDetails());column.addView(back,new LinearLayout.LayoutParams(-1,px(30)));
         surface.addView(details,new FrameLayout.LayoutParams(-1,-1));scroll.requestFocus();
     }
+    private TextView detailsText;
+    String detailsTextForTest(){return details==null||detailsText==null?"":detailsText.getText().toString();}
+    void closeDetailsForTest(){closeDetails();}
     private void closeDetails(){if(details!=null){surface.removeView(details);details=null;}body.setVisibility(View.VISIBLE);firstRowOrTab().requestFocus();}
     @Override public void dismiss(){if(closing)return;closing=true;generation++;ui.removeCallbacksAndMessages(null);if(request!=null)request.cancel(true);surface.animate().cancel();surface.animate().alpha(0).scaleX(.9f).scaleY(.9f).setDuration(220).withEndAction(()->super.dismiss()).start();}
     void dispose(){closing=true;surface.animate().cancel();super.dismiss();}

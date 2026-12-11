@@ -220,6 +220,31 @@ final class MatchCarriersRules {
         yes(ms < 5000, "too slow: " + ms + " ms");
     }
 
+    /** Arabic copies only, for every broadcaster: other countries' copies are refused and said so in the log. */
+    static void arabicCopiesOnly() {
+        yes("فرنسية".equals(MatchCarriers.country("FR| beIN SPORTS 1 HD")) && "تركية".equals(MatchCarriers.country("TURKEY SPORTS")), "countries");
+        yes(MatchCarriers.country("AR| beIN SPORTS 1 HD") == null && MatchCarriers.country("beIN SPORTS 1") == null && MatchCarriers.country("THMANYAH.1") == null, "no country");
+        yes(MatchCarriers.foreignSection("FR| beIN SPORTS") != null && MatchCarriers.foreignSection("AR| beIN SPORTS") == null && MatchCarriers.foreignSection("STC EXCLUSIVE ᴴᴰ") == null, "sections");
+        List<MatchCarriers.Ch> panel = Arrays.asList(ch("f1", "FR| beIN SPORTS 1 HD", "SPORTS"), ch("t1", "beIN SPORTS 1 HD", "TURKEY SPORTS"),
+            ch("n1", "beIN SPORTS 1 HD", "SPORTS"), ch("a1", "beIN SPORTS 1", "ARABIC SPORTS"), ch("u2", "UK: beIN SPORTS 2", "SPORTS"));
+        MatchCarriers.Options o = MatchCarriers.options(match("ar", "الدوري الإنجليزي", "Arsenal", "Chelsea"), panel, guides("n1", on("Arsenal vs Chelsea")), KICK, null);
+        eq(Arrays.asList("a1", "n1"), ids(o.copies), "the Arabic copy first, then the one of no country, never the French or Turkish ones");
+        yes(o.trace.contains("مرفوضة: فرنسية") && o.trace.contains("مرفوضة: تركية") && o.trace.contains("مرفوضة: بريطانية"), "refused in the log: " + o.trace);
+        yes(!o.trace.split(" · نسخ دول أخرى")[0].contains("beIN SPORTS 2"), "beIN 2 exists only in a British copy: " + o.trace);
+        List<MatchCarriers.Ch> thm = Arrays.asList(ch("x", "TR| THMANYAH 1", "TR| SPORTS"), ch("y", "THMANYAH 1", "STC EXCLUSIVE ᴴᴰ"));
+        eq("y", MatchCarriers.nearest(Arrays.asList("thmanyah"), MatchCarriers.allowed(thm)).get(0).id, "every broadcaster: Thmanyah too");
+    }
+
+    /** The log says what each channel's guide writes at the match, or that it is empty. */
+    static void theGuideInTheLog() {
+        List<MatchCarriers.Ch> panel = new ArrayList<>(); for (int i = 1; i <= 4; i++) panel.add(ch("t" + i, "THMANYAH " + i + " HD", "KSA| SPORTS"));
+        MatchCarriers.Match m = new MatchCarriers.Match("g", "دوري روشن السعودي ksa.1", KICK, "pre", "Al Qadsiah", "القادسية", "Al Fateh", "الفتح");
+        Map<String, List<MatchCarriers.Prog>> g = guides("t1", on("الدوري السعودي: الهلال × النصر"), "t2", on("Roshn Saudi League - Live"), "t3", new ArrayList<MatchCarriers.Prog>());
+        MatchCarriers.Options o = MatchCarriers.options(m, panel, g, KICK, null);
+        yes(o.trace.contains("الدليل يكتب وقت المباراة: «Roshn Saudi League - Live»"), "the guide's words: " + o.trace);
+        yes(o.trace.contains("الدليل فاضي") && o.trace.contains("لم يُقرأ دليلها") && o.trace.contains("يعرض غيرها: «الدوري السعودي: الهلال × النصر»"), "empty, unread, another match: " + o.trace);
+    }
+
     /** Every check, in order; returns the names that passed. */
     static List<String> runAll() {
         List<String> passed = new ArrayList<>();
@@ -232,7 +257,8 @@ final class MatchCarriersRules {
             {"DEAD_AND_SILENT", (Runnable) MatchCarriersRules::aDeadChannelIsLeft}, {"FILMS_AND_PLATFORMS", (Runnable) MatchCarriersRules::aPlatformIsNoChannelAndFilmsAreNoSport},
             {"ONE_CHANNEL_PER_TIME", (Runnable) MatchCarriersRules::neverOneChannelForTwoMatchesAtOnce},
             {"BROADCASTER_SECTIONS", (Runnable) MatchCarriersRules::theBroadcastersSections}, {"QADSIAH_ON_THMANYAH_2", (Runnable) MatchCarriersRules::qadsiahOnThmanyah2},
-            {"BIG_SUBSCRIPTION_QUICK", (Runnable) MatchCarriersRules::aBigSubscriptionIsQuick}};
+            {"BIG_SUBSCRIPTION_QUICK", (Runnable) MatchCarriersRules::aBigSubscriptionIsQuick},
+            {"ARABIC_COPIES_ONLY", (Runnable) MatchCarriersRules::arabicCopiesOnly}, {"GUIDE_IN_THE_LOG", (Runnable) MatchCarriersRules::theGuideInTheLog}};
         for (Object[] c : checks) {
             try { ((Runnable) c[1]).run(); } catch (AssertionError e) { throw new AssertionError(c[0] + ": " + e.getMessage(), e); }
             passed.add((String) c[0]);

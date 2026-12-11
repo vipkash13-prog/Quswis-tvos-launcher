@@ -57,6 +57,10 @@ final class MatchChannels {
     private static final Map<String, Long> GUIDE_AT = new ConcurrentHashMap<>();
     private static final Map<String, MatchCarriers.Options> OPTIONS = new ConcurrentHashMap<>();
     private static final Map<String, String> PRESSED = new ConcurrentHashMap<>();
+    /** Other countries' sections left unread (name → «فرنسية»), for the log. */
+    private static final Map<String, String> REFUSED_SECTIONS = new ConcurrentHashMap<>();
+    /** The last matches looked at, newest last (key → {title, kickoff}), for «سجل المباريات». */
+    private static final LinkedHashMap<String, Object[]> SEEN = new LinkedHashMap<>();
     private static int pressTicket;
     private static final Map<String, Integer> STAGE = new ConcurrentHashMap<>();
     private static volatile long lastRun;
@@ -119,9 +123,49 @@ final class MatchChannels {
 
     static String trace(JSONObject row) {
         MatchCarriers.Match m = match(row);
-        if (m == null) return "";
-        MatchCarriers.Options o = OPTIONS.get(m.key); String p = PRESSED.get(m.key);
-        return (o == null ? "" : o.trace) + (p == null ? "" : (o == null ? "" : " · ") + p);
+        return m == null ? "" : traceOfKey(m.key, m.competition);
+    }
+
+    private static String traceOfKey(String key, String competition) {
+        MatchCarriers.Options o = OPTIONS.get(key); String p = PRESSED.get(key);
+        String t = (o == null ? "" : o.trace) + (p == null ? "" : (o == null ? "" : " · ") + p);
+        List<String> table = MatchCarriers.forCompetition(competition);
+        StringBuilder secs = new StringBuilder();
+        for (Map.Entry<String, String> e : REFUSED_SECTIONS.entrySet()) {
+            boolean ours = false; for (String f : MatchCarriers.sectionFamilies(e.getKey())) if (table.contains(f)) ours = true;
+            if (!ours) continue;
+            if (secs.length() > 0) secs.append("، ");
+            secs.append(e.getKey()).append(" — مرفوض: ").append(e.getValue());
+        }
+        return secs.length() == 0 ? t : t + (t.isEmpty() ? "" : " · ") + "أقسام دول أخرى لم تُقرأ: " + secs;
+    }
+
+    private static void seen(MatchCarriers.Match m) {
+        synchronized (SEEN) {
+            SEEN.remove(m.key);
+            SEEN.put(m.key, new Object[]{MatchCenterData.teamName(m.homeEn) + " × " + MatchCenterData.teamName(m.awayEn), m.kickoff, m.competition});
+            while (SEEN.size() > 12) SEEN.remove(SEEN.keySet().iterator().next());
+        }
+    }
+
+    /** «سجل المباريات»: the log of the last matches looked at, newest first. */
+    static String recentLog() {
+        List<Map.Entry<String, Object[]>> list;
+        synchronized (SEEN) { list = new ArrayList<>(SEEN.entrySet()); }
+        if (list.isEmpty()) return "لا يوجد سجل بعد. افتح «مركز المباريات» ليُفحص كل مباراة في جدول الناقلين، ثم ارجع هنا.";
+        Collections.reverse(list);
+        StringBuilder b = new StringBuilder();
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("d/M h:mm a", new Locale("ar"));
+        f.setTimeZone(TimeZone.getTimeZone("Asia/Riyadh"));
+        for (Map.Entry<String, Object[]> e : list) {
+            Object[] v = e.getValue();
+            String trace = traceOfKey(e.getKey(), (String) v[2]);
+            if (b.length() > 0) b.append("\n\n");
+            b.append("● ").append(v[0]).append(" — ").append((Long) v[1] > 0 ? f.format(new Date((Long) v[1])) : "").append('\n')
+             .append(trace.isEmpty() ? "لم يُفحص بعد." : trace.replace(" · ", "\n").replace("؛ ", "\n   ").replace("فُحصت: ", "فُحصت:\n   "));
+        }
+        return b.toString();
+    }
     }
 
     // ---------------------------------------------------------------- working every match out ahead
@@ -208,7 +252,7 @@ final class MatchChannels {
         for (MatchCarriers.Match m : list) {
             MatchCarriers.Options o = out.get(m.key), old = OPTIONS.get(m.key);
             if (old == null || !sameChoice(old, o)) changed = true;
-            OPTIONS.put(m.key, o);
+            OPTIONS.put(m.key, o); seen(m);
             Log.i(TAG, m.key + " " + m.homeEn + " × " + m.awayEn + " — " + o.trace);
         }
         return changed;
@@ -227,7 +271,7 @@ final class MatchChannels {
     private static synchronized int fresh(XtreamAccount.Credentials a) {
         String who = a.server + "|" + a.username;
         if (who.equals(accountKey) && System.currentTimeMillis() - accountAt < 6 * 3600_000L) return generation;
-        if (!who.equals(accountKey)) { OPTIONS.clear(); STAGE.clear(); PRESSED.clear(); }
+        if (!who.equals(accountKey)) { OPTIONS.clear(); STAGE.clear(); PRESSED.clear(); REFUSED_SECTIONS.clear(); }
         generation++;
         sections = null; DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear();
         accountKey = who; accountAt = System.currentTimeMillis();
@@ -303,6 +347,11 @@ final class MatchChannels {
         for (String[] s : secs) {
             if (DONE.contains(s[0])) continue;
             Set<String> f = MatchCarriers.sectionFamilies(s[1]);
+            String foreign = MatchCarriers.foreignSection(s[1]);
+            if (foreign != null) {   // another country's section: never read (Arabic copies only)
+                if (!f.isEmpty()) REFUSED_SECTIONS.put(s[1], foreign);
+                continue;
+            }
             boolean mine = false; for (String x : missing) if (f.contains(x)) { mine = true; break; }
             if (mine) named.add(s); else if (MatchCarriers.sectionOrder(s[1]) >= 0) rest.add(s);
         }
@@ -379,7 +428,7 @@ final class MatchChannels {
 
     /** Each broadcaster's channels, a channel's two best copies, at most 80. */
     private static List<MatchCarriers.Ch> guideList(Collection<String> fams) {
-        List<MatchCarriers.Ch> all = MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), fams), out = new ArrayList<>();
+        List<MatchCarriers.Ch> all = MatchCarriers.allowed(MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), fams)), out = new ArrayList<>();
         Map<String, List<MatchCarriers.Ch>> byKey = new LinkedHashMap<>();
         for (MatchCarriers.Ch c : all) {
             String k = MatchCarriers.aliasKey(c.name); if (k.isEmpty()) k = "#" + c.id;
@@ -521,7 +570,7 @@ final class MatchChannels {
         int gen = fresh(a);
         try { loadFor(a, table, wallStart + 5500, gen); }
         catch (Exception e) { Log.w(TAG, "press: sections " + e); if (channels.isEmpty()) return Plan.error("تعذّر الوصول إلى أقسام اشتراكك: " + e.getMessage()); }
-        List<MatchCarriers.Ch> mine = MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), table);
+        List<MatchCarriers.Ch> mine = MatchCarriers.allowed(MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), table));
         String who = MatchCarriers.names(table);
         if (mine.isEmpty()) return Plan.error(System.currentTimeMillis() >= wallStart + 5500
             ? "لم يرسل اشتراكك قنوات " + who + " في الوقت؛ جرّب مرة ثانية بعد قليل."
@@ -557,6 +606,7 @@ final class MatchChannels {
             if (!XtreamAccount.has(app)) { toast(host, "أضف حساب الاشتراك من إعدادات مركز البث المباشر لفتح قنوات المباريات."); return; }
             loadOverrides(app);
             List<String> table = MatchCarriers.forCompetition(m.competition);
+            seen(m);
             if (table.isEmpty()) { toast(host, "هذه البطولة ليست في جدول الناقلين؛ يمكنك إضافتها من إعدادات مركز البث المباشر."); return; }
             final int ticket = ++pressTicket;
             final long started = SystemClock.uptimeMillis(), wallStart = System.currentTimeMillis();
@@ -612,7 +662,8 @@ final class MatchChannels {
     /** For the tests: forget everything read. */
     static void resetForTest() {
         synchronized (MatchChannels.class) { generation++; accountKey = ""; accountAt = 0; sections = null; }
-        DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear(); OPTIONS.clear(); STAGE.clear(); PRESSED.clear();
+        DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear(); OPTIONS.clear(); STAGE.clear(); PRESSED.clear(); REFUSED_SECTIONS.clear();
+        synchronized (SEEN) { SEEN.clear(); }
         lastRun = 0; running = false; lastPressMillis = -1; lastPressNote = "";
     }
 }

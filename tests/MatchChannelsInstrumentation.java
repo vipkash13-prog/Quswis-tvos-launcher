@@ -76,6 +76,7 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             List<JSONObject> matches = new ArrayList<>();
             matches.add(match("t1", "ksa.1", "دوري روشن السعودي", now + 20 * 60_000L, "pre", "Al Hilal", "Al Nassr"));
             matches.add(match("t2", "ita.1", "الدوري الإيطالي", now - 10 * 60_000L, "in", "Juventus", "Roma"));
+            matches.add(match("t3", "eng.1", "الدوري الإنجليزي الممتاز", now + 180 * 60_000L, "pre", "Arsenal", "Chelsea"));
 
             Intent launch = new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             host = (MainActivity) startActivitySync(launch); waitForIdleSync();
@@ -94,8 +95,33 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             boolean[] cut = {true};
             runOnMainSync(() -> cut[0] = center.stateCutForTest(0));
             check(!cut[0], "The card's channel line is cut: " + hilal);
+            // the log writes what each channel's guide says at the match
+            check(hilalTrace.contains("✓ يعرضها: «Roshn League: Al Hilal vs Al Nassr»") && hilalTrace.contains("يعرض غيرها: «Al Ahli vs Al Fateh»"), "The guides' words in the log: " + hilalTrace);
             progress("MATCH_CARD_THMANYAH " + hilal + " || " + hilalTrace);
             shot("match-card-upcoming.png");
+
+            // beIN: Arabic copies only; the Turkish copy and the French section are refused, and the log says so
+            check(waitFor(() -> MatchChannels.options(matches.get(2)) != null, 60000), "No channel worked out for Arsenal");
+            MatchCarriers.Options ao = MatchChannels.options(matches.get(2));
+            String arsenalTrace = MatchChannels.trace(matches.get(2));
+            check("121".equals(ao.copies.get(0).id) && !MatchCarriersRules.ids(ao.copies).contains("152"), "Arsenal copies: " + ao.copies);
+            check(arsenalTrace.contains("TR: beIN SPORTS 1 — مرفوضة: تركية") && arsenalTrace.contains("FR| beIN SPORTS — مرفوض: فرنسية"), "Arsenal log: " + arsenalTrace);
+            progress("MATCH_ARABIC_ONLY " + arsenalTrace);
+
+            // a long press on OK over the card opens its details and its log; a short one still opens the channel (below)
+            runOnMainSync(() -> center.rowViewForTest(0).requestFocus());
+            waitForIdleSync();
+            long down = SystemClock.uptimeMillis();
+            sendKeySync(new KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0));
+            for (int r = 1; r <= 8; r++) { SystemClock.sleep(100); sendKeySync(new KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, r)); }
+            sendKeySync(new KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0));
+            waitForIdleSync();
+            check(waitFor(() -> center.detailsTextForTest().contains("سجل الفحص"), 5000), "Long OK did not open the details");
+            String details = center.detailsTextForTest();
+            check(details.contains("الدليل") && host.liveTvDialog == null, "Details: " + details);
+            progress("MATCH_LONG_OK_DETAILS");
+            shot("match-details.png");
+            runOnMainSync(() -> center.closeDetailsForTest());
 
             // live: STC's channels show rugby and another match, the section's name is no channel: STARZPLAY, not sure → the broadcaster alone
             runOnMainSync(() -> center.selectTabForTest(MatchCenterData.LIVE));
@@ -128,10 +154,20 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
             // the upcoming match opens its channel's working copy (the HD copy refused)
             runOnMainSync(() -> center.selectTabForTest(MatchCenterData.LEAGUE_TAB));
             check(waitFor(() -> center.rowTextForTest(0).contains("ثمانية ٢"), 10000), "Upcoming tab again: " + row(0));
-            runOnMainSync(() -> center.rowViewForTest(0).performClick());
+            runOnMainSync(() -> center.rowViewForTest(0).requestFocus());
+            waitForIdleSync();
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);   // a short OK opens the channel
             check(waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.engine.endpoint != null, 15000), "The player did not open for Al Hilal");
             check(playingUrl().contains("/sport/secret/103."), "Al Hilal should open the copy that answers: " + playingUrl());
             progress("MATCH_DEAD_COPY_SKIPPED " + playingUrl());
+            // «سجل المباريات» in the live center's settings
+            runOnMainSync(() -> { host.liveTvDialog.setFull(false); host.liveTvDialog.showMatchLog(); });
+            waitForIdleSync();
+            String[] log = {""};
+            runOnMainSync(() -> log[0] = host.liveTvDialog.matchLogText == null ? "" : host.liveTvDialog.matchLogText.getText().toString());
+            check(log[0].contains("الهلال × النصر") && log[0].contains("يوفنتوس") && log[0].contains("الدليل") && log[0].contains("مرفوضة: تركية"), "Match log: " + log[0]);
+            progress("MATCH_LOG_IN_SETTINGS");
+            shot("match-log.png");
             runOnMainSync(() -> host.liveTvDialog.dismiss());
 
             // the table changed in Settings applies to the cards
@@ -143,7 +179,7 @@ public final class MatchChannelsInstrumentation extends Instrumentation {
 
             runOnMainSync(() -> center.dismiss());
             XtreamAccount.clear(app);
-            result.putString("stream", "MATCH_CHANNELS_OK: rules (six broadcasters), cards, press opens in full screen, Up/Down, dead copy skipped, table settings\n");
+            result.putString("stream", "MATCH_CHANNELS_OK: rules (six broadcasters), cards, press opens in full screen, Up/Down, dead copy skipped, Arabic copies only, long OK details, match log, table settings\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "MATCH_CHANNELS_FAILED: " + error + "\n");

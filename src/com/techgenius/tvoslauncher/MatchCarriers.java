@@ -230,13 +230,66 @@ final class MatchCarriers {
     /** A platform, not a channel («beIN SPORTS CONNECT», «Starz Play App»). */
     static boolean platformName(String name) { return PLATFORM.matcher(plain(name)).find(); }
 
+    // ---------------------------------------------------------------- Arabic copies only
+
+    /** Other countries' copies («FR| beIN SPORTS 1», a section «TURKEY SPORTS»): never opened. Codes in capitals only («beIN» is no «IN»). */
+    private static final String[][] COUNTRIES = {
+        {"فرنسية", "\\b(?:FR|FRA)\\b|(?i:france|french|francais|français)|فرنسا|فرنسي"},
+        {"تركية", "\\b(?:TR|TUR)\\b|(?i:turkey|turkiye|türkiye|turkish)|تركيا|تركي"},
+        {"بريطانية", "\\b(?:UK|GB)\\b|(?i:\\bengland\\b|british|united kingdom)|بريطاني"},
+        {"إنجليزية", "\\bEN\\b|(?i:\\benglish\\b)"},
+        {"أمريكية", "\\b(?:US|USA)\\b|(?i:\\bamerica)|امريكي|أمريكي"},
+        {"إسبانية", "\\b(?:ES|ESP)\\b|(?i:\\bspain\\b|spanish|espa[nñ]a)|إسبانيا|اسبانيا"},
+        {"إيطالية", "\\b(?:IT|ITA)\\b|(?i:\\bitaly\\b|\\bitalia\\b|italian)|إيطاليا|ايطاليا"},
+        {"ألمانية", "\\b(?:DE|GER)\\b|(?i:germany|deutsch)|ألمانيا|المانيا"},
+        {"برتغالية", "\\b(?:PT|POR)\\b|(?i:portugal)|البرتغال"},
+        {"هولندية", "\\bNL\\b|(?i:netherlands|holland)"},
+        {"بلجيكية", "\\bBE\\b(?=\\s*[|:])|(?i:belgium)"},
+        {"سويسرية", "\\bCH\\b(?=\\s*[|:])|(?i:switzerland)"},
+        {"كندية", "\\bCA\\b(?=\\s*[|:])|(?i:canada)"},
+        {"أسترالية", "\\bAU\\b(?=\\s*[|:])|(?i:australia)"},
+        {"إندونيسية", "\\bID\\b(?=\\s*[|:])|(?i:indonesia)"},
+        {"ماليزية", "\\bMY\\b(?=\\s*[|:])|(?i:malaysia)"},
+        {"هندية", "(?i:\\bindia\\b)"},
+    };
+    private static final Pattern[] COUNTRY_PATTERNS = new Pattern[COUNTRIES.length];
+    static { for (int i = 0; i < COUNTRIES.length; i++) COUNTRY_PATTERNS[i] = Pattern.compile(COUNTRIES[i][1]); }
+    private static final Pattern ARABIC_MARK = Pattern.compile("(?i:\\b(?:ar|ara|arb|ksa|sa|sau|mena|gulf)\\b|arabic|arabia|saudi|khaleej)|عرب|سعود|خليج");
+
+    /** The other country a name says («فرنسية»), or null. */
+    static String country(String name) {
+        String n = plain(name);
+        for (int i = 0; i < COUNTRIES.length; i++) if (COUNTRY_PATTERNS[i].matcher(n).find()) return COUNTRIES[i][0];
+        return null;
+    }
+
+    /** The name says Arabic: «AR», «ARABIC», «MENA», Saudi, the Gulf. */
+    static boolean arabicMark(String name) { return ARABIC_MARK.matcher(plain(name)).find(); }
+
+    /** Why a copy is never opened («فرنسية»), or null: another country in its name, or in its section's when its name says nothing Arabic. */
+    static String rejected(Ch c) {
+        String byName = country(c.name);
+        if (byName != null) return byName;
+        if (arabicMark(c.name)) return null;
+        return arabicMark(c.category) ? null : country(c.category);
+    }
+
+    /** Without other countries' copies. */
+    static List<Ch> allowed(List<Ch> all) { List<Ch> out = new ArrayList<>(); for (Ch c : all) if (rejected(c) == null) out.add(c); return out; }
+
+    /** A section of another country, never read (unless it says Arabic too). */
+    static String foreignSection(String section) { return arabicMark(section) ? null : country(section); }
+
+    /** 0 an Arabic copy (its name or its section says so), 1 one that says no country. */
+    static int arabicRank(Ch c) { return arabicMark(c.name) || arabicMark(c.category) ? 0 : 1; }
+
     /** Which copy first: STC's own sections, then STC's short names, then quality (HD, FHD, unmarked, SD; 4K/H.265/RAW last), Arabic before foreign. */
     static long copyOrder(Ch c) {
         long section = plain(c.category).toLowerCase(Locale.ROOT).contains("stc exclusive") ? 0L : SPO_STC.matcher(plain(c.name)).find() ? 1_000_000_000L : 2_000_000_000L;
         String name = plain(c.name);
         String body = PREFIX.matcher(name).replaceFirst("");
         boolean foreign = FOREIGN.matcher(name).find() && !name.trim().toUpperCase(Locale.ROOT).startsWith("UHD");
-        return section + quality(body) * 100_000_000L + (foreign ? 10_000_000L : 0L) + (FHD.matcher(name).find() && !HD_ONLY.matcher(name).find() ? 500_000L : 0L) + (name.hashCode() & 511);
+        return arabicRank(c) * 10_000_000_000L + section + quality(body) * 100_000_000L + (foreign ? 10_000_000L : 0L) + (FHD.matcher(name).find() && !HD_ONLY.matcher(name).find() ? 500_000L : 0L) + (name.hashCode() & 511);
     }
 
     private static List<Ch> sortedCopies(List<Ch> list) { List<Ch> out = new ArrayList<>(list); out.sort((a, b) -> Long.compare(copyOrder(a), copyOrder(b))); return out; }
@@ -392,15 +445,15 @@ final class MatchCarriers {
 
     /** What one channel's guide (all its copies) shows at the match: CARRIES, OTHER_SPORT, OTHER_MATCH or UNKNOWN; the programme's title second. */
     static Object[] status(List<Prog> programmes, Match m, long now) {
-        for (Prog p : programmes) if (carries(p, m, now)) return new Object[]{CARRIES, ""};
+        for (Prog p : programmes) if (carries(p, m, now)) return new Object[]{CARRIES, p.title.trim(), ""};
         long at = Math.max(m.kickoff > 0 ? m.kickoff : now, now) + 15 * 60_000L;   // a quarter of an hour into the match
         Prog on = null;
         for (Prog p : programmes) if (p.start <= at && p.end > at) { on = p; break; }
-        if (on == null) return new Object[]{UNKNOWN, ""};
+        if (on == null) return new Object[]{UNKNOWN, "", programmes.isEmpty() ? "empty" : "none"};
         String t = on.title.trim();
-        if (otherSport(t)) return new Object[]{OTHER_SPORT, t};
-        if (isRerun(t) || otherMatch(t)) return new Object[]{OTHER_MATCH, t};
-        return new Object[]{UNKNOWN, t};
+        if (otherSport(t)) return new Object[]{OTHER_SPORT, t, ""};
+        if (isRerun(t) || otherMatch(t)) return new Object[]{OTHER_MATCH, t, ""};
+        return new Object[]{UNKNOWN, t, ""};
     }
 
     // ---------------------------------------------------------------- each match's channel
@@ -451,7 +504,9 @@ final class MatchCarriers {
      */
     static Options options(Match m, List<Ch> allIn, Map<String, List<Prog>> guides, long now, Probe probe) {
         List<String> table = forCompetition(m.competition);
-        List<Ch> all = relevant(withoutHeadings(allIn), table);
+        List<Ch> mine = relevant(withoutHeadings(allIn), table), all = new ArrayList<>();
+        List<String> refused = new ArrayList<>();
+        for (Ch c : mine) { String why = rejected(c); if (why == null) all.add(c); else refused.add(plain(c.name) + " — مرفوضة: " + why); }
         LinkedHashMap<String, List<Ch>> keys = new LinkedHashMap<>();
         for (String fam : table) {
             for (Ch c : familyChannels(fam, all)) { String k = aliasKey(c.name); if (!keys.containsKey(k)) keys.put(k, familyCopies(k, all)); }
@@ -464,9 +519,10 @@ final class MatchCarriers {
         keys.values().removeIf(List::isEmpty);
         LinkedHashMap<String, Object[]> status = new LinkedHashMap<>();
         for (Map.Entry<String, List<Ch>> e : keys.entrySet()) {
-            List<Prog> ps = new ArrayList<>();
-            for (Ch c : e.getValue()) { List<Prog> g = guides.get(c.id); if (g != null) ps.addAll(g); }
-            status.put(e.getKey(), status(ps, m, now));
+            List<Prog> ps = new ArrayList<>(); boolean read = false;
+            for (Ch c : e.getValue()) { List<Prog> g = guides.get(c.id); if (g != null) { read = true; ps.addAll(g); } }
+            Object[] st = status(ps, m, now);
+            status.put(e.getKey(), new Object[]{st[0], st[1], !read ? "unread" : ps.isEmpty() ? "empty" : st[2]});
         }
         // streams are checked only from 35 minutes before the kickoff to the end of the match, a channel's first copies only
         boolean near = m.kickoff - now < 35 * 60_000L && now - m.kickoff < 150 * 60_000L;
@@ -483,7 +539,7 @@ final class MatchCarriers {
         }
         List<Object[]> pool = new ArrayList<>();
         for (String k : keys.keySet()) pool.add(new Object[]{k, status.get(k)[0]});
-        String trace = traceOf(table, keys.keySet(), status, all, chosen, sure) + (dead.isEmpty() ? "" : " · لا تعمل: " + String.join("، ", dead));
+        String trace = traceOf(table, keys.keySet(), status, all, chosen, sure) + (dead.isEmpty() ? "" : " · لا تعمل: " + String.join("، ", dead)) + refusedNote(refused);
         String fam = table.isEmpty() ? "" : table.get(0);
         if (chosen == null) {
             String source = table.isEmpty() ? "none" : keys.isEmpty() ? "empty" : "rejected";
@@ -491,6 +547,14 @@ final class MatchCarriers {
         }
         String chosenFam = chosen.startsWith("ev:") || chosen.startsWith("cat:") ? (family(copies.get(0).name).isEmpty() ? catFamily(copies.get(0)) : family(copies.get(0).name)) : trimDigits(chosen);
         return new Options(copies, table, chosenFam, sure, !sure, sure ? "guide" : "nearest", trace, pool);
+    }
+
+    private static String refusedNote(List<String> refused) {
+        if (refused.isEmpty()) return "";
+        StringBuilder b = new StringBuilder(" · نسخ دول أخرى: ");
+        for (int i = 0; i < refused.size() && i < 12; i++) { if (i > 0) b.append("؛ "); b.append(refused.get(i)); }
+        if (refused.size() > 12) b.append(" (و").append(refused.size() - 12).append(" غيرها)");
+        return b.toString();
     }
 
     private static List<Ch> working(String k, Map<String, List<Ch>> keys, Map<String, Object[]> status, Probe probe, List<String> dead) {
@@ -505,19 +569,23 @@ final class MatchCarriers {
         return ok;
     }
 
+    private static String cut(String t) { return t == null ? "" : t.length() > 80 ? t.substring(0, 80) + "…" : t; }
+
     private static String traceOf(List<String> table, Collection<String> keys, Map<String, Object[]> status, List<Ch> all, String chosen, boolean sure) {
         StringBuilder looked = new StringBuilder();
         for (String k : keys) {
-            int st = (Integer) status.get(k)[0]; String t = (String) status.get(k)[1];
+            Object[] s = status.get(k);
+            int st = (Integer) s[0]; String t = cut((String) s[1]); String note = s.length > 2 ? (String) s[2] : "";
             if ((k.startsWith("ev:") || k.startsWith("cat:")) && st == UNKNOWN) continue;
-            if (looked.length() > 0) looked.append("، ");
+            if (looked.length() > 0) looked.append("؛ ");
             looked.append(label(k, all)).append(' ');
             switch (st) {
-                case CARRIES: looked.append("✓ يعرضها"); break;
-                case OTHER_MATCH: looked.append("✗ يعرض غيرها: «").append(t.length() > 40 ? t.substring(0, 40) : t).append("»"); break;
-                case OTHER_SPORT: looked.append("✗ رياضة أخرى: «").append(t.length() > 40 ? t.substring(0, 40) : t).append("»"); break;
+                case CARRIES: looked.append("✓ يعرضها: «").append(t).append("»"); break;
+                case OTHER_MATCH: looked.append("✗ يعرض غيرها: «").append(t).append("»"); break;
+                case OTHER_SPORT: looked.append("✗ رياضة أخرى: «").append(t).append("»"); break;
                 case DEAD: looked.append("✗ لا تعمل"); break;
-                default: looked.append("؟ لا يذكرها الدليل");
+                default: looked.append("unread".equals(note) ? "؟ لم يُقرأ دليلها" : "empty".equals(note) ? "؟ الدليل فاضي"
+                    : t.isEmpty() ? "؟ الدليل ما فيه شيء وقت المباراة" : "؟ الدليل يكتب وقت المباراة: «" + t + "»");
             }
         }
         return "الناقل: " + (table.isEmpty() ? "— (ليست في الجدول)" : names(table)) +
@@ -531,7 +599,7 @@ final class MatchCarriers {
      * names it, else to a free one, not sure.
      */
     static void spread(List<Match> list, Map<String, Options> out, List<Ch> allIn, Map<String, List<Prog>> guides, long now) {
-        List<Ch> all = withoutHeadings(allIn);
+        List<Ch> all = allowed(withoutHeadings(allIn));
         List<Match> live = new ArrayList<>();
         for (Match m : list) if (!"post".equals(m.state)) live.add(m);
         live.sort(Comparator.comparingLong(m -> m.kickoff));

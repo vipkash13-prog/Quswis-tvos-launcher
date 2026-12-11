@@ -116,14 +116,16 @@ SPORT_CATEGORIES = [
     {"category_id": "73", "category_name": "M: STARZPLAY SPORT"},
     {"category_id": "74", "category_name": "XXX Adults"},
     {"category_id": "75", "category_name": "أفلام عربية"},
+    {"category_id": "76", "category_name": "FR| beIN SPORTS"},
 ]
 SPORT_STREAMS = {
     "71": [("199", "##### STC #####"), ("101", "THMANYAH.1"), ("102", "THMANYAH.2 HD"), ("103", "F: THMANYAH.2 SD"),
            ("141", "STC: STC TV SPORTS 1 ᴴᴰ"), ("142", "STC: STC TV SPORTS 2 ᴴᴰ")],
-    "72": [("121", "AR| beIN SPORTS 1 HD"), ("122", "AR| beIN SPORTS 2 HD"), ("129", "BEIN OD FILMS 1"), ("128", "beIN SPORTS CONNECT")],
+    "72": [("121", "AR| beIN SPORTS 1 HD"), ("122", "AR| beIN SPORTS 2 HD"), ("129", "BEIN OD FILMS 1"), ("128", "beIN SPORTS CONNECT"), ("152", "TR: beIN SPORTS 1")],
     "73": [("130", "M: STARZPLAY SPORT"), ("131", "STARZPLAY SPORTS 1"), ("132", "STARZPLAY SPORTS 2")],
     "74": [("666", "XXX Hot")],
     "75": [("777", "Arabic film channel")],
+    "76": [("151", "FR| beIN SPORTS 1 HD"), ("153", "FR| beIN SPORTS 2 HD")],
 }
 # id → (title, starts in minutes from now, ends in minutes from now); the match test puts Al Hilal × Al Nassr 20 minutes
 # ahead and Juventus × Roma 10 minutes in.
