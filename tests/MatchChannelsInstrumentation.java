@@ -1,0 +1,148 @@
+package com.techgenius.tvoslauncher;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import org.json.JSONObject;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+/**
+ * The match center's channels on the emulator: first every rule (MatchCarriersRules: the table, the six broadcasters'
+ * spellings, guides, sections, one check per broadcaster, dead and silent streams, films and platforms, one channel per
+ * time), then the real screens against tests/fake_xtream_server.py's «sport» account: the cards write each match's
+ * channel, a press opens it in full screen, Up and Down go through the broadcaster's channels, a dead copy is skipped.
+ */
+public final class MatchChannelsInstrumentation extends Instrumentation {
+    private static final String SERVER = "http://10.0.2.2:8765";
+    private MainActivity host;
+    private MatchCenterDialog center;
+
+    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+    private void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
+    private void progress(String stage) { Bundle b = new Bundle(); b.putString("stream", stage + "\n"); sendStatus(1, b); }
+    private interface Condition { boolean ok(); }
+    private boolean waitFor(Condition condition, long millis) {
+        long end = SystemClock.uptimeMillis() + millis;
+        while (SystemClock.uptimeMillis() < end) {
+            boolean[] ok = {false};
+            runOnMainSync(() -> ok[0] = condition.ok());
+            if (ok[0]) return true;
+            SystemClock.sleep(250);
+        }
+        return false;
+    }
+    private void shot(String name) throws Exception {
+        SystemClock.sleep(700); waitForIdleSync();
+        Bitmap screenshot = getUiAutomation().takeScreenshot();
+        check(screenshot != null, "No screenshot for " + name);
+        File file = new File(getTargetContext().getExternalFilesDir(null), name);
+        try (FileOutputStream output = new FileOutputStream(file)) { screenshot.compress(Bitmap.CompressFormat.PNG, 100, output); }
+        screenshot.recycle();
+    }
+    private static String iso(long at) { SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mmXXX", Locale.US); f.setTimeZone(TimeZone.getTimeZone("UTC")); return f.format(new Date(at)); }
+    private static JSONObject match(String id, String league, String leagueName, long at, String state, String home, String away) throws Exception {
+        JSONObject f = new JSONObject().put("id", id).put("date", iso(at)).put("leagueId", league).put("state", state).put("statusCode", "in".equals(state) ? "STATUS_IN_PROGRESS" : "STATUS_SCHEDULED")
+            .put("completed", false).put("hasScore", "in".equals(state)).put("clock", "in".equals(state) ? "10'" : "").put("status", "in".equals(state) ? "مباشر" : "قادمة");
+        JSONObject teams = new JSONObject().put("home", new JSONObject().put("id", id + "h").put("name", home).put("logo", "")).put("away", new JSONObject().put("id", id + "a").put("name", away).put("logo", ""));
+        JSONObject goals = new JSONObject(); if ("in".equals(state)) { goals.put("home", 0); goals.put("away", 0); }
+        return new JSONObject().put("fixture", f).put("teams", teams).put("league", new JSONObject().put("name", leagueName).put("logo", "")).put("goals", goals);
+    }
+    private String row(int i) { String[] t = {""}; runOnMainSync(() -> t[0] = center.rowTextForTest(i)); return t[0]; }
+    private String playingUrl() { String[] u = {""}; runOnMainSync(() -> u[0] = host.liveTvDialog == null || host.liveTvDialog.engine.endpoint == null ? "" : host.liveTvDialog.engine.endpoint.url); return u[0]; }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            // 1) the rules, one by one
+            for (String passed : MatchCarriersRules.runAll()) progress("MATCH_RULE_OK " + passed);
+
+            // 2) the real screens
+            android.content.Context app = getTargetContext();
+            app.getSharedPreferences("setup", 0).edit().putBoolean("setup_done", true).commit();
+            Profiles.homePrefs(app).edit().putBoolean("asked_default_home", true).commit();
+            Set<String> leagues = new HashSet<>(); for (String[] l : MatchCenterData.LEAGUES) leagues.add(l[0]);
+            app.getSharedPreferences("match_center", 0).edit().putStringSet("selected", leagues).commit();
+            app.getSharedPreferences("match_carriers", 0).edit().clear().commit();
+            XtreamAccount.save(app, SERVER, "sport", "secret");
+            MatchChannels.resetForTest();
+            long now = System.currentTimeMillis();
+            List<JSONObject> matches = new ArrayList<>();
+            matches.add(match("t1", "ksa.1", "دوري روشن السعودي", now + 20 * 60_000L, "pre", "Al Hilal", "Al Nassr"));
+            matches.add(match("t2", "ita.1", "الدوري الإيطالي", now - 10 * 60_000L, "in", "Juventus", "Roma"));
+
+            Intent launch = new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            host = (MainActivity) startActivitySync(launch); waitForIdleSync();
+            runOnMainSync(() -> { MatchCenterDialog.open(host, host.getWindow().getDecorView()); center = host.matchCenterDialog; });
+            check(center != null && center.isShowing(), "Match center did not open");
+            runOnMainSync(() -> center.showMatchesForTest(matches));
+            // (the leagues tab lists every coming match, not only today's: the test may run near midnight in Riyadh)
+            runOnMainSync(() -> center.selectTabForTest(MatchCenterData.LEAGUE_TAB));
+
+            // upcoming: Thmanyah 2 (its guide names the match; Thmanyah 1 shows another match; its HD copy refuses, the SD copy answers)
+            check(waitFor(() -> center.rowTextForTest(0).contains("ثمانية ٢"), 90000), "Al Hilal card: " + row(0));
+            String hilal = row(0);
+            check(hilal.contains("تبدأ الساعة") && hilal.contains("على ثمانية ٢"), "Upcoming card wording: " + hilal);
+            String hilalTrace = MatchChannels.trace(matches.get(0));
+            check(hilalTrace.contains("الناقل: ثمانية") && hilalTrace.contains("يعرض غيرها") && hilalTrace.contains("✓ يعرضها") && hilalTrace.contains("لا تعمل"), "Al Hilal log: " + hilalTrace);
+            progress("MATCH_CARD_THMANYAH " + hilal + " || " + hilalTrace);
+            shot("match-card-upcoming.png");
+
+            // live: STC's channels show rugby and another match, the section's name is no channel: STARZPLAY, not sure → the broadcaster alone
+            runOnMainSync(() -> center.selectTabForTest(MatchCenterData.LIVE));
+            check(waitFor(() -> center.rowTextForTest(0).contains("Juventus") || center.rowTextForTest(0).contains("يوفنتوس"), 10000), "Live tab: " + row(0));
+            check(waitFor(() -> center.rowTextForTest(0).contains("ستارز بلاي"), 30000), "Juventus card: " + row(0));
+            String juve = row(0), juveTrace = MatchChannels.trace(matches.get(1));
+            check(!juve.matches(".*ستارز بلاي [٠-٩].*"), "Unsure number must not be written: " + juve);
+            check(juveTrace.contains("رياضة أخرى") && juveTrace.contains("يعرض غيرها") && juveTrace.contains("غير مؤكدة"), "Juventus log: " + juveTrace);
+            MatchCarriers.Options jo = MatchChannels.options(matches.get(1));
+            check(jo != null && "131".equals(jo.copies.get(0).id), "Juventus chose " + (jo == null ? "nothing" : jo.copies));
+            progress("MATCH_CARD_STARZPLAY_GUESSED " + juve + " || " + juveTrace);
+            shot("match-card-live.png");
+
+            // a press opens the channel at once in full screen; Up and Down go through STARZPLAY's channels
+            runOnMainSync(() -> center.rowViewForTest(0).performClick());
+            check(waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.full && host.liveTvDialog.engine.endpoint != null, 15000), "The player did not open in full screen");
+            check(playingUrl().contains("/sport/secret/131."), "Opened " + playingUrl());
+            progress("MATCH_OPENED " + playingUrl());
+            shot("match-player.png");
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); SystemClock.sleep(500); waitForIdleSync();
+            check(playingUrl().contains("/sport/secret/132."), "Down should open STARZPLAY SPORTS 2: " + playingUrl());
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP); SystemClock.sleep(500); waitForIdleSync();
+            check(playingUrl().contains("/sport/secret/131."), "Up should return to STARZPLAY SPORTS 1: " + playingUrl());
+            progress("MATCH_UP_DOWN_SAME_BROADCASTER");
+            runOnMainSync(() -> host.liveTvDialog.dismiss());
+            waitFor(() -> host.liveTvDialog == null, 5000);
+
+            // the upcoming match opens its channel's working copy (the HD copy refused)
+            runOnMainSync(() -> center.selectTabForTest(MatchCenterData.LEAGUE_TAB));
+            check(waitFor(() -> center.rowTextForTest(0).contains("ثمانية ٢"), 10000), "Upcoming tab again: " + row(0));
+            runOnMainSync(() -> center.rowViewForTest(0).performClick());
+            check(waitFor(() -> host.liveTvDialog != null && host.liveTvDialog.engine.endpoint != null, 15000), "The player did not open for Al Hilal");
+            check(playingUrl().contains("/sport/secret/103."), "Al Hilal should open the copy that answers: " + playingUrl());
+            progress("MATCH_DEAD_COPY_SKIPPED " + playingUrl());
+            runOnMainSync(() -> host.liveTvDialog.dismiss());
+
+            // the table changed in Settings applies to the cards
+            MatchChannels.setRow(app, "italy", Arrays.asList("starzplay"));
+            check(MatchCarriers.forCompetition("الدوري الإيطالي ita.1").equals(Arrays.asList("starzplay")), "Settings change not applied");
+            MatchChannels.setRow(app, "italy", null);
+            check(MatchCarriers.forCompetition("الدوري الإيطالي ita.1").equals(Arrays.asList("stctv", "starzplay")), "Settings reset not applied");
+            progress("MATCH_TABLE_SETTINGS");
+
+            runOnMainSync(() -> center.dismiss());
+            XtreamAccount.clear(app);
+            result.putString("stream", "MATCH_CHANNELS_OK: rules (six broadcasters), cards, press opens in full screen, Up/Down, dead copy skipped, table settings\n");
+            finish(Activity.RESULT_OK, result);
+        } catch (Throwable error) {
+            result.putString("stream", "MATCH_CHANNELS_FAILED: " + error + "\n");
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+}

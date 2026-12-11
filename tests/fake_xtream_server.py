@@ -4,6 +4,7 @@
 It serves: three normal categories and two adult ones; a small category with two adult channels mixed in;
 and one very large category whose list is well over 20 MB, sent in pieces, to prove nothing refuses a big subscription.
 """
+import base64
 import json
 import os
 import struct
@@ -107,6 +108,31 @@ MOVIE_INFO = {
     "5006": {"name": "ولاد رزق", "cover_big": BIG % 4, "year": "2015", "genre": "Action", "is_adult": "1", "plot": "test"},
     "5007": {"name": "الفيل الأزرق", "cover_big": BIG % 5, "year": "2014", "rating": "8", "duration": "02:50:00", "genre": "إثارة"},
 }
+
+# A second account («sport») whose subscription has the broadcasters' sports sections, for the match center test.
+SPORT_CATEGORIES = [
+    {"category_id": "71", "category_name": "STC EXCLUSIVE ᴴᴰ"},
+    {"category_id": "72", "category_name": "AR| beIN SPORTS"},
+    {"category_id": "73", "category_name": "M: STARZPLAY SPORT"},
+    {"category_id": "74", "category_name": "XXX Adults"},
+    {"category_id": "75", "category_name": "أفلام عربية"},
+]
+SPORT_STREAMS = {
+    "71": [("199", "##### STC #####"), ("101", "THMANYAH.1"), ("102", "THMANYAH.2 HD"), ("103", "F: THMANYAH.2 SD"),
+           ("141", "STC: STC TV SPORTS 1 ᴴᴰ"), ("142", "STC: STC TV SPORTS 2 ᴴᴰ")],
+    "72": [("121", "AR| beIN SPORTS 1 HD"), ("122", "AR| beIN SPORTS 2 HD"), ("129", "BEIN OD FILMS 1"), ("128", "beIN SPORTS CONNECT")],
+    "73": [("130", "M: STARZPLAY SPORT"), ("131", "STARZPLAY SPORTS 1"), ("132", "STARZPLAY SPORTS 2")],
+    "74": [("666", "XXX Hot")],
+    "75": [("777", "Arabic film channel")],
+}
+# id → (title, starts in minutes from now, ends in minutes from now); the match test puts Al Hilal × Al Nassr 20 minutes
+# ahead and Juventus × Roma 10 minutes in.
+SPORT_GUIDES = {
+    "101": ("Al Ahli vs Al Fateh", -30, 120), "102": ("Roshn League: Al Hilal vs Al Nassr", 0, 150), "103": ("Roshn League: Al Hilal vs Al Nassr", 0, 150),
+    "141": ("Rugby: Italy v France", -60, 90), "142": ("Serie A: Lazio vs Napoli", -20, 100), "131": ("STARZPLAY SPORTS - Live", -120, 240),
+    "130": ("Serie A: Juventus vs Roma", -15, 110), "121": ("Premier League: Arsenal v Chelsea", -60, 60),
+}
+DEAD_STREAMS = {"102"}
 
 
 def poster(index, width=200, height=300):
@@ -271,15 +297,47 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if url.path.startswith("/live/sport/secret/"):
+            sid = url.path.rsplit("/", 1)[1].split(".")[0]
+            if sid in DEAD_STREAMS or not any(sid == i for streams in SPORT_STREAMS.values() for i, _ in streams):
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = b"\x47" + b"\x00" * 187   # one MPEG-TS packet: the stream answers
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp2t")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if url.path != "/player_api.php":
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if q.get("username") != USER or q.get("password") != PASSWORD:
+        if q.get("username") not in (USER, "sport") or q.get("password") != PASSWORD:
             self.send_json({"user_info": {"auth": 0}})
             return
         action = q.get("action", "")
+        if q.get("username") == "sport":
+            if action == "get_live_categories":
+                self.send_json(SPORT_CATEGORIES)
+            elif action == "get_live_streams":
+                cat = q.get("category_id", "")
+                self.send_json([{"num": n + 1, "name": name, "stream_type": "live", "stream_id": int(i), "stream_icon": "", "category_id": cat}
+                                for n, (i, name) in enumerate(SPORT_STREAMS.get(cat, []))])
+            elif action == "get_short_epg":
+                sid = q.get("stream_id", "")
+                g = SPORT_GUIDES.get(sid)
+                now = int(time.time())
+                items = [] if not g else [{"id": "1", "title": base64.b64encode(g[0].encode("utf-8")).decode("ascii"),
+                                           "start_timestamp": str(now + g[1] * 60), "stop_timestamp": str(now + g[2] * 60)}]
+                self.log_message("epg %s", sid)
+                self.send_json({"epg_listings": items})
+            else:
+                self.send_json([])
+            return
         if action == "get_live_categories":
             self.send_json(CATEGORIES)
         elif action == "get_live_streams":

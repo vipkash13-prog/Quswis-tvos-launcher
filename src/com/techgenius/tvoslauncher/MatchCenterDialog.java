@@ -30,6 +30,9 @@ final class MatchCenterDialog extends Dialog {
     private Bitmap stadium;
     private Future<?> request;
     private FrameLayout details;
+    /** For the tests: matches shown instead of the feed's (null: the feed's). */
+    List<JSONObject> matchesForTest;
+    private final Runnable channelCheck=new Runnable(){@Override public void run(){if(isShowing()&&!closing)render();}};
     private final Runnable poll=new Runnable(){@Override public void run(){if(isShowing()&&!closing){refresh();ui.postDelayed(this,tab==MatchCenterData.LIVE?60000:300000);}}};
     private static final String[] LABELS={"المباريات القادمة","مباشر الآن  🔴","نتائج اليوم","الدوريات"};
     private static final class MatchRow {
@@ -79,7 +82,7 @@ final class MatchCenterDialog extends Dialog {
             row.date=text("",7.5f,false);put(row.view,row.date,420,0,260,29);
             row.score=text("",12,true);row.score.setTextDirection(View.TEXT_DIRECTION_LTR);put(row.view,row.score,420,27,260,50);
             row.state=text("",7.5f,false);put(row.view,row.state,420,77,260,30);
-            focus(row.view,()->{if(row.data!=null)openDetails(row.data);});put(games,row.view,30,82+i*118,1580,110);
+            focus(row.view,()->{if(row.data==null)return;JSONObject rf=row.data.optJSONObject("fixture");if(rf!=null&&!"post".equals(rf.optString("state"))&&MatchChannels.cardLabel(row.data)!=null)MatchChannels.open(host,row.data);else openDetails(row.data);});put(games,row.view,30,82+i*118,1580,110);
         }
         empty=text("لا توجد مباريات متاحة حاليًا",14,true);empty.setFocusable(false);put(games,empty,35,200,1570,220);
         footer=text("",8,false);footer.setIncludeFontPadding(true);
@@ -113,12 +116,14 @@ final class MatchCenterDialog extends Dialog {
         if(closing)return;generation++;final int ticket=generation;if(request!=null)request.cancel(true);
         if(chosen.isEmpty()){snapshot=repository.cached(chosen,tab);render();return;}
         footer.setText(snapshot.hasCache?"ESPN • بيانات محفوظة • "+MatchCenterData.format(snapshot.updatedAt,"d/MM HH:mm:ss")+" • جارٍ التحقق • توقيت السعودية":"ESPN • جارٍ تحديث البيانات • توقيت السعودية");
+        if(matchesForTest!=null){render();return;}
         request=repository.refresh(chosen,tab,result->{if(!closing&&isShowing()&&ticket==generation){snapshot=result;render();}});
     }
     private void render(){
         for(int i=0;i<4;i++){tabs[i].setSelected(i==tab);paintFocus(tabs[i]);}
         for(int i=0;i<MatchCenterData.LEAGUES.length;i++){checks[i].setText(chosen.contains(MatchCenterData.LEAGUES[i][0])?"☑":"☐");MatchCenterImages.load(host,leagueLogos[i],snapshot.logos.get(MatchCenterData.LEAGUES[i][0]));}
-        List<JSONObject> all=MatchCenterData.select(snapshot.matches,chosen,tab,System.currentTimeMillis(),tab==MatchCenterData.LEAGUE_TAB?5:Integer.MAX_VALUE);
+        List<JSONObject> source=matchesForTest!=null?matchesForTest:snapshot.matches;
+        List<JSONObject> all=MatchCenterData.select(source,chosen,tab,MatchChannels.now(),tab==MatchCenterData.LEAGUE_TAB?5:Integer.MAX_VALUE);
         total=all.size();page=Math.min(page,Math.max(0,(total-1)/5));int from=page*5;
         List<JSONObject> matches=all.subList(from,Math.min(total,from+5));
         pageLabel.setText(total>5?(from+1)+"–"+Math.min(total,from+5)+" / "+total+" • ↑ ↓ للمزيد":"");
@@ -137,16 +142,24 @@ final class MatchCenterDialog extends Dialog {
             boolean hasScore=f.optBoolean("hasScore")&&goals!=null&&!goals.isNull("home")&&!goals.isNull("away");
             row.score.setText(hasScore?goals.optString("away")+" - "+goals.optString("home"):f.optBoolean("timeTbd")?"يحدد لاحقًا":f.optBoolean("hasScore")?"—":MatchCenterData.clock(at));
             boolean stale=f.optBoolean("stale")||snapshot.failed;boolean live="in".equals(f.optString("state"));
-            row.state.setText((stale?"محفوظ • ":live?"🔴 ":"")+f.optString("status")+(live&&!f.optString("clock").isEmpty()?" "+f.optString("clock"):""));
+            String carrier="post".equals(f.optString("state"))?null:MatchChannels.cardLabel(row.data);
+            String stateText=(stale?"محفوظ • ":live?"🔴 ":"")+f.optString("status")+(live&&!f.optString("clock").isEmpty()?" "+f.optString("clock"):"");
+            // the match's channel: its number when its guide names the match, else the broadcaster alone
+            if(carrier!=null)stateText=live?stateText+" • "+carrier:(stale?"محفوظ • ":"")+"تبدأ الساعة "+MatchCenterData.clock(at)+" على "+carrier+" • OK للفتح";
+            row.state.setText(stateText);
             row.state.setTextColor(live&&!stale?0xFFFFA8A8:0xFFD2E0EC);
             row.view.setContentDescription(row.home.getText()+"، "+row.away.getText()+"، "+row.score.getText()+"، "+row.league.getText()+"، "+row.state.getText());
         }
         if(lost)tabs[tab].requestFocus();
+        List<JSONObject> upcoming=new ArrayList<>();for(JSONObject m:source){JSONObject mf=m.optJSONObject("fixture");if(mf!=null&&chosen.contains(mf.optString("leagueId"))&&!"post".equals(mf.optString("state")))upcoming.add(m);}
+        MatchChannels.prepare(host,upcoming,()->{if(isShowing()&&!closing)render();});
+        ui.removeCallbacks(channelCheck);long next=MatchChannels.nextCheck(upcoming);if(next>0)ui.postDelayed(channelCheck,Math.max(1000,next-MatchChannels.now()+1000));
         String state=snapshot.failed?"تعذر تحديث بعض البيانات • بيانات محفوظة":snapshot.stale?"بيانات محفوظة":snapshot.hasCache?"آخر تحديث":"لم تصل بيانات بعد";
         footer.setText("ESPN • "+state+(snapshot.updatedAt>0?" "+MatchCenterData.format(snapshot.updatedAt,"d/MM HH:mm:ss"):"")+" • توقيت السعودية"+(chosen.isEmpty()?" • اختر دوريًا من القائمة":""));
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();if(key==KeyEvent.KEYCODE_BACK){if(event.getAction()==KeyEvent.ACTION_UP)dismiss();return true;}if(closing)return true;
+        if(key==KeyEvent.KEYCODE_MENU&&details==null){int r=rowIndex(getCurrentFocus());if(r>=0&&rows[r].data!=null){if(event.getAction()==KeyEvent.ACTION_UP)openDetails(rows[r].data);return true;}}
         if(details==null&&(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT||key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN)){
             if(event.getAction()==KeyEvent.ACTION_UP)return true;
             View current=getCurrentFocus();int index=index(tabs,current),league=index(choices,current),row=rowIndex(current);View target=null;
@@ -161,6 +174,11 @@ final class MatchCenterDialog extends Dialog {
         }
         return super.dispatchKeyEvent(event);
     }
+    /** For the tests: show these matches (the feed is not asked), and read or press a row. */
+    void showMatchesForTest(List<JSONObject> list){matchesForTest=list;render();}
+    String rowTextForTest(int i){MatchRow r=rows[i];return r.data==null?"":r.home.getText()+" × "+r.away.getText()+" | "+r.state.getText();}
+    View rowViewForTest(int i){return rows[i].view;}
+    void selectTabForTest(int i){selectTab(i);}
     private View firstRowOrLeague(){return tab==MatchCenterData.LEAGUE_TAB||rows[0].data==null?choices[0]:rows[0].view;}
     private View firstRowOrTab(){return rows[0].data==null?tabs[tab]:rows[0].view;}
     private int index(View[] array,View v){for(int i=0;i<array.length;i++)if(array[i]==v)return i;return -1;}
@@ -172,6 +190,8 @@ final class MatchCenterDialog extends Dialog {
         TextView title=text(MatchCenterData.teamName(teams.optJSONObject("home").optString("name"))+" × "+MatchCenterData.teamName(teams.optJSONObject("away").optString("name")),17,true);column.addView(title,new LinearLayout.LayoutParams(-1,px(35)));
         ScrollView scroll=new ScrollView(host);scroll.setFocusable(true);TextView content=text("",12,false);content.setSingleLine(false);content.setMaxLines(Integer.MAX_VALUE);content.setEllipsize(null);content.setLineSpacing(px(5),1f);
         StringBuilder description=new StringBuilder(league.optString("name")).append("\n").append(f.optString("status")).append(" • ").append(MatchCenterData.format(FootballData.parseDate(f.optString("date")).getTime(),"d MMMM، h:mm a")).append(" • توقيت السعودية\n").append(match.optString("venue"));
+        String carrier=MatchChannels.cardLabel(match);
+        if(carrier!=null){description.append("\nالقناة: ").append(carrier);String trace=MatchChannels.trace(match);if(!trace.isEmpty())description.append("\nسجل الفحص: ").append(trace);}
         JSONArray events=match.optJSONArray("events");if(events==null||events.length()==0)description.append("\nتفاصيل الأحداث غير متاحة من المصدر");else for(int i=0;i<events.length();i++)description.append("\n").append(events.optString(i));
         content.setText(description);scroll.addView(content);column.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         TextView back=button("رجوع إلى مركز المباريات",12,()->closeDetails());column.addView(back,new LinearLayout.LayoutParams(-1,px(30)));
