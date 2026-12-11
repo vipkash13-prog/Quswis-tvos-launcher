@@ -106,9 +106,10 @@ jobs:
         BT="$SDK/build-tools/34.0.0"
         mkdir -p /tmp/quswis-ui/classes /tmp/quswis-ui/dex
         "$BT/aapt2" link -o /tmp/quswis-ui/unsigned.apk -I "$JAR" --manifest tests/prayer-window-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
-        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java
+        DEPS_CP=$(find build/deps -name "*.jar" | tr '\n' ':')
+        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes:$DEPS_CP" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java
         jar cf /tmp/quswis-ui/app-classes.jar -C build/classes .
-        "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar --output /tmp/quswis-ui/dex $(find /tmp/quswis-ui/classes -name "*.class")
+        "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar $(find build/deps -name "*.jar" -printf "--classpath %p ") --output /tmp/quswis-ui/dex $(find /tmp/quswis-ui/classes -name "*.class")
         (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
         "$BT/zipalign" -f 4 /tmp/quswis-ui/unsigned.apk /tmp/quswis-ui/aligned.apk
         "$BT/apksigner" sign --ks "$RELEASE_KEYSTORE" --ks-pass env:RELEASE_KEYSTORE_PASS --ks-key-alias "${RELEASE_KEY_ALIAS:-tvos-release}" --out /tmp/quswis-ui/test.apk /tmp/quswis-ui/aligned.apk
