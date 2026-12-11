@@ -40,12 +40,13 @@ public final class BufferingStatusInstrumentation extends Instrumentation {
     }
 
     /** One look at the screen, taken on the main thread. */
-    private static final class Look { boolean waiting, spinner, band, paused, rendered, playing; String text; long at; }
+    private static final class Look { boolean waiting, spinner, band, paused, rendered, playing; String text; long at, spinnerDelay; int spinnerShows; }
     private Look look() {
         Look l = new Look();
         runOnMainSync(() -> { l.waiting = dialog.waitingForData(); l.spinner = dialog.spinner.getVisibility() == View.VISIBLE;
             l.band = dialog.status.getVisibility() == View.VISIBLE; l.text = dialog.status.getText().toString(); l.paused = dialog.engine.userPaused;
-            l.rendered = dialog.engine.rendered; l.playing = dialog.engine.player.isPlaying(); l.at = SystemClock.uptimeMillis(); });
+            l.rendered = dialog.engine.rendered; l.playing = dialog.engine.player.isPlaying(); l.at = SystemClock.uptimeMillis();
+            l.spinnerDelay = dialog.lastSpinnerDelay; l.spinnerShows = dialog.spinnerShows; });
         return l;
     }
 
@@ -74,7 +75,8 @@ public final class BufferingStatusInstrumentation extends Instrumentation {
                 check(!l.band, "Text shown on the picture while the viewer did not pause: '" + l.text + "' (waiting=" + l.waiting + ")");
                 if (l.waiting && !wasWaiting) { waitStart = l.at; if (played) waitsAfterPlay++; }
                 if (l.spinner && !wasSpinner) {
-                    check(waitStart > 0 && l.at - waitStart >= 900, "Spinner appeared after only " + (l.at - waitStart) + " ms of waiting");
+                    // Measured by the app itself: from the moment the wait began to the moment the spinner was shown.
+                    check(l.spinnerDelay >= 1000, "Spinner appeared after only " + l.spinnerDelay + " ms of waiting (app's own times)");
                     spinnerShows++;
                     if (played && !shotTaken) { shot("buffering-spinner.png"); shotTaken = true; }
                 }
@@ -86,7 +88,9 @@ public final class BufferingStatusInstrumentation extends Instrumentation {
             check(waitsAfterPlay >= 1, "The film never had to wait for data after it started; the test film is not slow enough");
             check(spinnerShows >= 2, "The spinner did not show while waiting more than a second (" + spinnerShows + ")");
             check(shotTaken, "No screenshot of the spinner during playback");
-            progress("BUFFERING_QUIET waits_after_play=" + waitsAfterPlay + " spinner_shows=" + spinnerShows + " looks=" + looks);
+            Look summary = look();
+            check(summary.spinnerShows >= spinnerShows, "App counted fewer spinners than were seen");
+            progress("BUFFERING_QUIET waits_after_play=" + waitsAfterPlay + " spinner_shows=" + spinnerShows + " last_delay_ms=" + summary.spinnerDelay + " looks=" + looks);
 
             // Spinner goes away as soon as the film plays again, with no text.
             long until = SystemClock.uptimeMillis() + 60000; boolean resumed = false;
