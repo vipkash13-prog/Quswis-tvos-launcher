@@ -11,4 +11,6 @@
         android:targetPackage="com.techgenius.tvoslauncher" />
     <instrumentation android:name="com.techgenius.tvoslauncher.VodPlayerInstrumentation"
         android:targetPackage="com.techgenius.tvoslauncher" />
+    <instrumentation android:name="com.techgenius.tvoslauncher.InfoCardInstrumentation"
+        android:targetPackage="com.techgenius.tvoslauncher" />
 </manifest>

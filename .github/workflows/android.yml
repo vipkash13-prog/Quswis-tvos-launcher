@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab", "feature/series-tab", "feature/vod-player-controls" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab", "feature/series-tab", "feature/vod-player-controls", "feature/info-card" ]
   workflow_dispatch:
 
 permissions:
@@ -107,7 +107,7 @@ jobs:
         mkdir -p /tmp/quswis-ui/classes /tmp/quswis-ui/dex
         "$BT/aapt2" link -o /tmp/quswis-ui/unsigned.apk -I "$JAR" --manifest tests/prayer-window-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
         DEPS_CP=$(find build/deps -name "*.jar" | tr '\n' ':')
-        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes:$DEPS_CP" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java
+        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes:$DEPS_CP" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java tests/InfoCardInstrumentation.java
         jar cf /tmp/quswis-ui/app-classes.jar -C build/classes .
         "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar $(find build/deps -name "*.jar" -printf "--classpath %p ") --output /tmp/quswis-ui/dex $(find /tmp/quswis-ui/classes -name "*.class")
         (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
@@ -127,7 +127,7 @@ jobs:
         curl -sf "http://127.0.0.1:8765/player_api.php?username=tester&password=secret&action=get_live_categories"
 
     - name: Test remote navigation on Android 14 and capture window
-      timeout-minutes: 50
+      timeout-minutes: 58
       uses: reactivecircus/android-emulator-runner@v2
       with:
         api-level: 34
@@ -167,6 +167,17 @@ jobs:
           for f in vod-player-seek vod-player-menu vod-player-subtitles vod-player-subtitles-clean; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
           grep -q VOD_PLAYER_OK /tmp/quswis-ui/vod.txt
           adb shell am force-stop com.techgenius.tvoslauncher
+          grep -c "action=get_vod_info&vod_id=5000 " /tmp/fake-xtream.log > /tmp/quswis-ui/info-before-5000.txt || true
+          grep -c "action=get_vod_info&vod_id=5003 " /tmp/fake-xtream.log > /tmp/quswis-ui/info-before-5003.txt || true
+          grep -c "action=get_series_info&series_id=7000 " /tmp/fake-xtream.log > /tmp/quswis-ui/info-before-7000.txt || true
+          timeout 300 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.InfoCardInstrumentation | tee /tmp/quswis-ui/info.txt
+          adb logcat -d -b crash | tail -80 || true
+          for f in info-card-film info-card-series; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          grep -q INFO_CARD_OK /tmp/quswis-ui/info.txt
+          test "$(( $(grep -c "action=get_vod_info&vod_id=5000 " /tmp/fake-xtream.log) - $(cat /tmp/quswis-ui/info-before-5000.txt) ))" = 1
+          test "$(( $(grep -c "action=get_vod_info&vod_id=5003 " /tmp/fake-xtream.log) - $(cat /tmp/quswis-ui/info-before-5003.txt) ))" = 0
+          test "$(( $(grep -c "action=get_series_info&series_id=7000 " /tmp/fake-xtream.log) - $(cat /tmp/quswis-ui/info-before-7000.txt) ))" = 1
+          adb shell am force-stop com.techgenius.tvoslauncher
           adb shell wm size 3840x2160
           adb shell wm density 320
           adb logcat -c
@@ -189,6 +200,7 @@ jobs:
           dist/movies-tab-*.png
           dist/series-tab-*.png
           dist/vod-player-*.png
+          dist/info-card-*.png
         if-no-files-found: error
 
     - name: Upload APK artifact
@@ -366,6 +378,27 @@ jobs:
           dist/vod-player-menu.png
           dist/vod-player-subtitles.png
           dist/vod-player-subtitles-clean.png
+        fail_on_unmatched_files: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Publish info card test APK as a direct download
+      if: github.ref == 'refs/heads/feature/info-card'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: info-card-test
+        target_commitish: ${{ github.sha }}
+        name: تجربة - بطاقة معلومات الفيلم والمسلسل
+        body: |
+          نسخة تجربة: في «الأفلام» و«المسلسلات»، الوقوف على فيلم أو مسلسل يعرض بطاقة معلوماته في المربع الكبير من معلومات الاشتراك نفسه، وOK يشغّل الفيلم أو يفتح المواسم.
+          المعلومات تُطلب بعد نصف ثانية من الوقوف وتُحفظ، والفيلم الشغّال لا يتوقف أثناء التصفح، والإباحي مخفي دائمًا.
+          موقعة بالمفتاح الرسمي ورقم 1.0.225، تثبت فوق النسخة الحالية.
+        prerelease: true
+        make_latest: false
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/info-card-film.png
+          dist/info-card-series.png
         fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
