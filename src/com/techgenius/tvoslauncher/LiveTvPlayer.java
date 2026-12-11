@@ -9,6 +9,8 @@ final class LiveTvPlayer {
  interface Listener {void status(String text);void video(int width,int height);void played(LiveTvData.Channel channel,LiveTvData.Endpoint endpoint);}
  final ExoPlayer player;final PlaybackAudio audioFocus;private final LiveTvRepository repository;private final Listener listener;private final Handler ui=new Handler(Looper.getMainLooper());
  LiveTvData.Channel channel;LiveTvData.Endpoint endpoint;int source;boolean rendered,released;private String audioLanguage="";private int ticket;private Runnable deadline;private int fallbackAttempts;private TrackSelectionParameters liveTracks;private boolean tracksChosen;
+ /** True only after the viewer pressed pause, until play; the player waiting for data does not set it. */
+ volatile boolean userPaused;
  interface Captions{void cues(String text);}Captions captions;
  LiveTvPlayer(Context context,TextureView video,LiveTvRepository data,Listener callback){repository=data;listener=callback;
   DefaultLoadControl buffers=new DefaultLoadControl.Builder().setBufferDurationsMs(5000,15000,1000,1500).setTargetBufferBytes(16*1024*1024).setPrioritizeTimeOverSizeThresholds(false).build();
@@ -31,7 +33,7 @@ final class LiveTvPlayer {
   });
  }
  void play(LiveTvData.Channel selected,int index){fallbackAttempts=0;try{play1(selected,index);}catch(Throwable t){android.util.Log.e("Quswis-Live","Player failed to start",t);rendered=false;listener.status("تعذّر تشغيل المشغل الداخلي ("+t.getClass().getSimpleName()+"). أعد المحاولة أو اختر قناة أخرى.");}}
- private void play1(LiveTvData.Channel selected,int index){if(released||selected==null||selected.streams.isEmpty())return;ticket++;channel=selected;source=Math.floorMod(index,selected.streams.size());endpoint=selected.streams.get(source);rendered=false;audioLanguage="";tracksChosen=false;if(captions!=null)captions.cues("");
+ private void play1(LiveTvData.Channel selected,int index){if(released||selected==null||selected.streams.isEmpty())return;ticket++;channel=selected;source=Math.floorMod(index,selected.streams.size());endpoint=selected.streams.get(source);rendered=false;audioLanguage="";tracksChosen=false;userPaused=false;if(captions!=null)captions.cues("");
   // Films and episodes choose their own sound and subtitles; live channels keep the original settings untouched.
   player.setTrackSelectionParameters(liveTracks);listener.status("جارٍ الاتصال بالمصدر…");
   DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory().setUserAgent(endpoint.agent.isEmpty()?"Mozilla/5.0 QuswisLiveTV":endpoint.agent).setConnectTimeoutMs(7000).setReadTimeoutMs(9000).setAllowCrossProtocolRedirects("Xtream Movie".equals(endpoint.feed)||"Xtream Episode".equals(endpoint.feed));
@@ -43,8 +45,8 @@ final class LiveTvPlayer {
  private void cancelDeadline(){if(deadline!=null)ui.removeCallbacks(deadline);deadline=null;}
  private void watchdog(){cancelDeadline();if(rendered)return;final int request=ticket;deadline=()->{if(!released&&ticket==request&&!rendered&&audioFocus.focused()&&audioFocus.wantsPlay()){player.stop();repository.failure(endpoint);if(!nextSource("timeout")){audioFocus.pauseIntent();listener.status("لم يبدأ البث من المصادر المتاحة. جرّب قناة أخرى أو تحقق من الاشتراك.");}}};ui.postDelayed(deadline,25000);}
  String audio(){return audioLanguage.isEmpty()?"لغة مسار الصوت غير موثقة من المصدر":LiveTvData.hasArabic(audioLanguage)?"مسار الصوت المحدد عربي":"لغة مسار الصوت المحدد: "+audioLanguage;}
- void pause(){cancelDeadline();audioFocus.pauseIntent();player.pause();}
- void resume(){if(released)return;if(player.getPlaybackState()==Player.STATE_IDLE&&channel!=null){play(channel,source);return;}player.setVolume(1.0f);if(audioFocus.playIntent()){player.play();watchdog();}else{player.pause();listener.status(PlaybackAudio.adhanRunning()?"متوقف مؤقتًا أثناء الأذان":"بانتظار أولوية الصوت؛ يمكنك إعادة المحاولة");}}
+ void pause(){userPaused=true;cancelDeadline();audioFocus.pauseIntent();player.pause();}
+ void resume(){if(released)return;userPaused=false;if(player.getPlaybackState()==Player.STATE_IDLE&&channel!=null){play(channel,source);return;}player.setVolume(1.0f);if(audioFocus.playIntent()){player.play();watchdog();}else{player.pause();listener.status(PlaybackAudio.adhanRunning()?"متوقف مؤقتًا أثناء الأذان":"بانتظار أولوية الصوت؛ يمكنك إعادة المحاولة");}}
  void toggle(){if(player.getPlayWhenReady()||audioFocus.wantsPlay())pause();else if(player.getPlaybackState()==Player.STATE_IDLE&&channel!=null)play(channel,source);else resume();}
  /** A film or an episode (a file that can be moved through), not a live channel. */
  boolean onDemand(){return endpoint!=null&&("Xtream Movie".equals(endpoint.feed)||"Xtream Episode".equals(endpoint.feed));}

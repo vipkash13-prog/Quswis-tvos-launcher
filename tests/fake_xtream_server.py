@@ -8,6 +8,7 @@ import json
 import os
 import struct
 import sys
+import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -208,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"0\r\n\r\n")
         self.log_message("big category sent %d bytes", sent)
 
-    def send_film(self, path):
+    def send_film(self, path, slow=False):
         # Real test films (tests/make_test_films.sh) with byte ranges, so the player can move through them.
         size = os.path.getsize(path)
         start, end = 0, size - 1
@@ -234,11 +235,13 @@ class Handler(BaseHTTPRequestHandler):
             left = end - start + 1
             try:
                 while left > 0:
-                    data = f.read(min(65536, left))
+                    data = f.read(min(4096 if slow else 65536, left))
                     if not data:
                         break
                     self.wfile.write(data)
                     left -= len(data)
+                    if slow:
+                        time.sleep(0.1)
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
@@ -257,6 +260,10 @@ class Handler(BaseHTTPRequestHandler):
         film = FILMS_DIR and url.path.startswith("/movie/tester/secret/") and url.path.rsplit("/", 1)[1]
         if film in ("6001.mkv", "6002.mkv"):
             self.send_film(os.path.join(FILMS_DIR, film))
+            return
+        if film == "6012.mkv":
+            # The same film as 6002 sent slowly (about 40 KB/s, below its bitrate), so the player has to wait for data.
+            self.send_film(os.path.join(FILMS_DIR, "6002.mkv"), slow=True)
             return
         if url.path.startswith("/movie/") or url.path.startswith("/series/"):
             # The test only needs to see that the player asked for the film; no video is served.
