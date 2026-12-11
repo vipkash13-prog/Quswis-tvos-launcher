@@ -173,8 +173,7 @@ final class MatchChannels {
         loadOverrides(app);
         XtreamAccount.Credentials account = XtreamAccount.load(app);
         if (account == null) return false;
-        fresh(account);
-        int gen = generation;
+        int gen = fresh(account);
         long now = now();
         // the broadcasters' guides: read once (again after 3 hours); a match's again when it reaches half an hour before and its kickoff
         Set<String> fams = new LinkedHashSet<>(), again = new LinkedHashSet<>(), checkNow = new HashSet<>();
@@ -188,8 +187,8 @@ final class MatchChannels {
             STAGE.put(m.key, st);
         }
         long t0 = SystemClock.uptimeMillis();
-        loadFor(account, fams, System.currentTimeMillis() + 90_000L);
-        int read = guides(account, fams, again, System.currentTimeMillis() + 60_000L);
+        loadFor(account, fams, System.currentTimeMillis() + 90_000L, gen);
+        int read = guides(account, fams, again, System.currentTimeMillis() + 60_000L, gen);
         Log.i(TAG, channels.size() + " channels of " + MatchCarriers.names(new ArrayList<>(fams)) + " from " + DONE.size() + " of " +
             (sections == null ? 0 : sections.size()) + " sections, " + read + " guides read, in " + (SystemClock.uptimeMillis() - t0) + " ms");
         List<MatchCarriers.Ch> all = MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), fams);
@@ -225,13 +224,14 @@ final class MatchChannels {
     private static final java.util.regex.Pattern ADULT = java.util.regex.Pattern.compile("(?i)adult|xxx|\\+ ?18|18 ?\\+|porn|\\bsex|للكبار|إباحي|اباحي");
 
     /** Another account, or six hours on: everything is read again. */
-    private static synchronized void fresh(XtreamAccount.Credentials a) {
+    private static synchronized int fresh(XtreamAccount.Credentials a) {
         String who = a.server + "|" + a.username;
-        if (who.equals(accountKey) && System.currentTimeMillis() - accountAt < 6 * 3600_000L) return;
+        if (who.equals(accountKey) && System.currentTimeMillis() - accountAt < 6 * 3600_000L) return generation;
         if (!who.equals(accountKey)) { OPTIONS.clear(); STAGE.clear(); PRESSED.clear(); }
         generation++;
         sections = null; DONE.clear(); channels = new ArrayList<>(); GUIDES.clear(); GUIDE_AT.clear();
         accountKey = who; accountAt = System.currentTimeMillis();
+        return generation;
     }
 
     private static String enc(String s) throws Exception { return URLEncoder.encode(s, "UTF-8").replace("+", "%20"); }
@@ -259,10 +259,9 @@ final class MatchChannels {
     }
 
     /** The subscription's sections ({id, name}), adult ones never; read once. */
-    private static List<String[]> sections(XtreamAccount.Credentials a, long deadline) throws Exception {
+    private static List<String[]> sections(XtreamAccount.Credentials a, long deadline, int gen) throws Exception {
         List<String[]> known = sections;
         if (known != null) return known;
-        int gen = generation;
         List<String[]> out = new ArrayList<>();
         HttpURLConnection c = open(api(a, "get_live_categories"), deadline);
         try (JsonReader r = new JsonReader(new InputStreamReader(new BufferedInputStream(c.getInputStream()), "UTF-8"))) {
@@ -296,10 +295,10 @@ final class MatchChannels {
      * sports sections, Saudi and Arabic first (only the six broadcasters' channels kept), three at a time, stopping as
      * soon as every broadcaster is found or at [deadline].
      */
-    static void loadFor(XtreamAccount.Credentials a, Collection<String> fams, long deadline) throws Exception {
+    static void loadFor(XtreamAccount.Credentials a, Collection<String> fams, long deadline, int gen) throws Exception {
         List<String> missing = missing(fams);
         if (missing.isEmpty()) return;
-        List<String[]> secs = sections(a, deadline);
+        List<String[]> secs = sections(a, deadline, gen);
         List<String[]> named = new ArrayList<>(), rest = new ArrayList<>();
         for (String[] s : secs) {
             if (DONE.contains(s[0])) continue;
@@ -312,14 +311,14 @@ final class MatchChannels {
         List<String[]> queue = new ArrayList<>(named); queue.addAll(rest);
         Set<String> keepAll = new HashSet<>(); for (String[] s : named) keepAll.add(s[0]);
         for (int i = 0; i < queue.size() && !missing.isEmpty() && System.currentTimeMillis() < deadline; i += 3) {
-            readSections(a, queue.subList(i, Math.min(i + 3, queue.size())), keepAll, deadline);
+            if (gen != generation) return;
+            readSections(a, queue.subList(i, Math.min(i + 3, queue.size())), keepAll, deadline, gen);
             missing = missing(fams);
         }
         if (!missing.isEmpty()) Log.i(TAG, "not found: " + MatchCarriers.names(missing) + " (" + DONE.size() + " of " + secs.size() + " sections read)");
     }
 
-    private static void readSections(XtreamAccount.Credentials a, List<String[]> batch, Set<String> keepAll, long deadline) {
-        int gen = generation;
+    private static void readSections(XtreamAccount.Credentials a, List<String[]> batch, Set<String> keepAll, long deadline, int gen) {
         ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, batch.size()));
         try {
             List<Future<List<MatchCarriers.Ch>>> jobs = new ArrayList<>();
@@ -327,7 +326,7 @@ final class MatchChannels {
             for (int i = 0; i < jobs.size(); i++) {
                 long left = deadline - System.currentTimeMillis();
                 if (left <= 0) break;
-                try { List<MatchCarriers.Ch> got = jobs.get(i).get(left, TimeUnit.MILLISECONDS); if (gen != generation) return; merge(got); DONE.add(batch.get(i)[0]); }
+                try { List<MatchCarriers.Ch> got = jobs.get(i).get(left, TimeUnit.MILLISECONDS); synchronized (MatchChannels.class) { if (gen != generation) return; merge(got); DONE.add(batch.get(i)[0]); } }
                 catch (Throwable e) { Log.w(TAG, "section " + batch.get(i)[1] + ": " + e); }
             }
         } finally { pool.shutdownNow(); }
@@ -398,7 +397,7 @@ final class MatchChannels {
      * The guides of [fams]' channels not read yet (or read over 3 hours ago; [again]'s read anew), four at a time,
      * until [deadline]; returns how many were read.
      */
-    private static int guides(XtreamAccount.Credentials a, Collection<String> fams, Collection<String> again, long deadline) {
+    private static int guides(XtreamAccount.Credentials a, Collection<String> fams, Collection<String> again, long deadline, int gen) {
         List<MatchCarriers.Ch> need = new ArrayList<>();
         Set<String> anew = new HashSet<>(again);
         long now = System.currentTimeMillis();
@@ -409,7 +408,6 @@ final class MatchChannels {
         }
         if (need.isEmpty()) return 0;
         int[] read = {0};
-        int gen = generation;
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, need.size()));
         try {
             List<Future<?>> jobs = new ArrayList<>();
@@ -520,8 +518,8 @@ final class MatchChannels {
     private static Plan work(Context app, MatchCarriers.Match m, List<String> table, long wallStart, AtomicReference<Plan> early) throws Exception {
         XtreamAccount.Credentials a = XtreamAccount.load(app);
         if (a == null) return Plan.error("أضف حساب الاشتراك من إعدادات مركز البث المباشر لفتح قنوات المباريات.");
-        fresh(a);
-        try { loadFor(a, table, wallStart + 5500); }
+        int gen = fresh(a);
+        try { loadFor(a, table, wallStart + 5500, gen); }
         catch (Exception e) { Log.w(TAG, "press: sections " + e); if (channels.isEmpty()) return Plan.error("تعذّر الوصول إلى أقسام اشتراكك: " + e.getMessage()); }
         List<MatchCarriers.Ch> mine = MatchCarriers.relevant(MatchCarriers.withoutHeadings(channels), table);
         String who = MatchCarriers.names(table);
@@ -532,7 +530,7 @@ final class MatchChannels {
         if (!first.isEmpty()) early.set(plan(a, m, first, table.get(0), mine, false, "أول قناة للناقل (لم يصل الدليل خلال ٨ ثوانٍ)"));
         MatchCarriers.Options o = OPTIONS.get(m.key);
         if (o == null || o.copies.isEmpty() && !"rejected".equals(o.source)) {
-            int read = guides(a, table, Collections.<String>emptyList(), wallStart + 7000);
+            int read = guides(a, table, Collections.<String>emptyList(), wallStart + 7000, gen);
             o = MatchCarriers.options(m, mine, GUIDES, now(), null);   // (no stream is checked on a press)
             OPTIONS.putIfAbsent(m.key, o);
             Log.i(TAG, "press " + m.key + ": " + mine.size() + " channels of " + who + ", " + read + " guides read now");
