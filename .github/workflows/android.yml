@@ -129,6 +129,7 @@ jobs:
           adb install -r dist/Quswis-tvOS-Launcher.apk
           adb install -r /tmp/quswis-ui/test.apk
           timeout 120 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.PrayerWindowInstrumentation | tee /tmp/quswis-ui/result.txt
+          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
           adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/prayer-window-1080.png dist/prayer-window-1080.png
           grep -q PRAYER_UI_OK /tmp/quswis-ui/result.txt
           adb shell am force-stop com.techgenius.tvoslauncher
