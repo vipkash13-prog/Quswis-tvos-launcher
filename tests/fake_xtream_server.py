@@ -5,6 +5,7 @@ It serves: three normal categories and two adult ones; a small category with two
 and one very large category whose list is well over 20 MB, sent in pieces, to prove nothing refuses a big subscription.
 """
 import json
+import os
 import struct
 import sys
 import zlib
@@ -12,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 USER, PASSWORD = "tester", "secret"
+FILMS_DIR = os.environ.get("TEST_FILMS_DIR", "")
 BIG_COUNT = 30000
 PADDING = "x" * 700  # extra fields a real panel sends; the app must skip them without keeping them
 
@@ -194,6 +196,40 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"0\r\n\r\n")
         self.log_message("big category sent %d bytes", sent)
 
+    def send_film(self, path):
+        # Real test films (tests/make_test_films.sh) with byte ranges, so the player can move through them.
+        size = os.path.getsize(path)
+        start, end = 0, size - 1
+        header = self.headers.get("Range", "")
+        if header.startswith("bytes="):
+            first, _, last = header[6:].split(",")[0].partition("-")
+            if first:
+                start = int(first)
+                end = int(last) if last else size - 1
+            elif last:
+                start = max(0, size - int(last))
+            end = min(end, size - 1)
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", "video/x-matroska")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            try:
+                while left > 0:
+                    data = f.read(min(65536, left))
+                    if not data:
+                        break
+                    self.wfile.write(data)
+                    left -= len(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
     def do_GET(self):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -204,6 +240,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        film = FILMS_DIR and url.path.startswith("/movie/tester/secret/") and url.path.rsplit("/", 1)[1]
+        if film in ("6001.mkv", "6002.mkv"):
+            self.send_film(os.path.join(FILMS_DIR, film))
             return
         if url.path.startswith("/movie/") or url.path.startswith("/series/"):
             # The test only needs to see that the player asked for the film; no video is served.

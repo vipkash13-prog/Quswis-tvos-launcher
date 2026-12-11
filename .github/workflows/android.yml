@@ -4,7 +4,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab", "feature/series-tab" ]
+    branches: [ "main", "test-scene-glass-lens", "feature-classic-prayer-adhan", "feature/prayer-glass-window", "work/xtream-live-integration", "fix/dhikr-label-one-line", "feature/live-tab-account", "feature/movies-tab", "feature/series-tab", "feature/vod-player-controls" ]
   workflow_dispatch:
 
 permissions:
@@ -106,7 +106,7 @@ jobs:
         BT="$SDK/build-tools/34.0.0"
         mkdir -p /tmp/quswis-ui/classes /tmp/quswis-ui/dex
         "$BT/aapt2" link -o /tmp/quswis-ui/unsigned.apk -I "$JAR" --manifest tests/prayer-window-test-manifest.xml --min-sdk-version 24 --target-sdk-version 34
-        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java
+        javac -encoding UTF-8 --release 11 -cp "$JAR:build/classes" -d /tmp/quswis-ui/classes tests/PrayerWindowInstrumentation.java tests/LiveTabInstrumentation.java tests/MoviesTabInstrumentation.java tests/SeriesTabInstrumentation.java tests/VodPlayerInstrumentation.java
         jar cf /tmp/quswis-ui/app-classes.jar -C build/classes .
         "$BT/d8" --min-api 24 --lib "$JAR" --classpath /tmp/quswis-ui/app-classes.jar --output /tmp/quswis-ui/dex $(find /tmp/quswis-ui/classes -name "*.class")
         (cd /tmp/quswis-ui/dex && zip -q ../unsigned.apk classes.dex)
@@ -114,14 +114,19 @@ jobs:
         "$BT/apksigner" sign --ks "$RELEASE_KEYSTORE" --ks-pass env:RELEASE_KEYSTORE_PASS --ks-key-alias "${RELEASE_KEY_ALIAS:-tvos-release}" --out /tmp/quswis-ui/test.apk /tmp/quswis-ui/aligned.apk
         sudo chmod 666 /dev/kvm
 
+    - name: Build small test films for the films player test
+      run: |
+        command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null; }
+        bash tests/make_test_films.sh /tmp/test-films
+
     - name: Start local subscription stand-in for the live tab test
       run: |
-        nohup python3 tests/fake_xtream_server.py 8765 > /tmp/fake-xtream.log 2>&1 &
+        TEST_FILMS_DIR=/tmp/test-films nohup python3 tests/fake_xtream_server.py 8765 > /tmp/fake-xtream.log 2>&1 &
         for i in $(seq 1 20); do curl -sf "http://127.0.0.1:8765/player_api.php?username=tester&password=secret&action=get_live_categories" > /dev/null && break; sleep 1; done
         curl -sf "http://127.0.0.1:8765/player_api.php?username=tester&password=secret&action=get_live_categories"
 
     - name: Test remote navigation on Android 14 and capture window
-      timeout-minutes: 40
+      timeout-minutes: 50
       uses: reactivecircus/android-emulator-runner@v2
       with:
         api-level: 34
@@ -156,6 +161,11 @@ jobs:
           grep -q SERIES_TAB_OK /tmp/quswis-ui/series.txt
           grep -q "GET /series/tester/secret/9001.mkv" /tmp/fake-xtream.log
           adb shell am force-stop com.techgenius.tvoslauncher
+          timeout 400 adb shell am instrument -w -r com.techgenius.tvoslauncher.windowtest/com.techgenius.tvoslauncher.VodPlayerInstrumentation | tee /tmp/quswis-ui/vod.txt
+          adb logcat -d -v brief | grep -E -A40 "FATAL EXCEPTION|AndroidRuntime" | head -120 || true
+          for f in vod-player-seek vod-player-menu vod-player-subtitles; do adb pull /sdcard/Android/data/com.techgenius.tvoslauncher/files/$f.png dist/$f.png || true; done
+          grep -q VOD_PLAYER_OK /tmp/quswis-ui/vod.txt
+          adb shell am force-stop com.techgenius.tvoslauncher
           adb shell wm size 3840x2160
           adb shell wm density 320
           adb logcat -c
@@ -177,6 +187,7 @@ jobs:
           dist/live-tab-*.png
           dist/movies-tab-*.png
           dist/series-tab-*.png
+          dist/vod-player-*.png
         if-no-files-found: error
 
     - name: Upload APK artifact
@@ -328,6 +339,28 @@ jobs:
           dist/series-tab-series.png
           dist/series-tab-seasons.png
           dist/series-tab-episodes.png
+        fail_on_unmatched_files: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Publish films player test APK as a direct download
+      if: github.ref == 'refs/heads/feature/vod-player-controls'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: vod-player-test
+        target_commitish: ${{ github.sha }}
+        name: تجربة - التقديم والترجيع والصوت والترجمة في مشغّل الأفلام والحلقات
+        body: |
+          نسخة تجربة: في ملء الشاشة للأفلام والحلقات، السهم يمين يقدّم ١٠ ثوانٍ ويسار يرجّع، وشريط التقدم يتعبى من اليسار لليمين، والسهم تحت يفتح قائمة الصوت والترجمة.
+          الصوت العربي افتراضي إذا موجود، وإلا الصوت الأصلي مع ترجمة عربية. القنوات المباشرة بدون تغيير.
+          موقعة بالمفتاح الرسمي ونفس الرقم 1.0.224، تثبت فوق النسخة الحالية.
+        prerelease: true
+        make_latest: false
+        files: |
+          dist/Quswis-tvOS-Launcher.apk
+          dist/vod-player-seek.png
+          dist/vod-player-menu.png
+          dist/vod-player-subtitles.png
         fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
